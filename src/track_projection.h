@@ -15,8 +15,24 @@ inline TrackProjected track_project(const RoutePoint& p){auto w=map_geometry::pr
 inline map_geometry::Point track_world(const TrackProjected& p){return {double(p.x)/16777216.0,double(p.y())/8388608.0};}
 constexpr unsigned track_render_block=64,track_render_budget=sampling::map_budget;
 struct TrackBounds {uint32_t x0=0,x1=0,y0=0,y1=0;};
-struct TrackGeometry {sampling::Point* points=nullptr;TrackBounds* bounds=nullptr;unsigned count=0,capacity=0,original_count=0;};
-inline void track_geometry_release(TrackGeometry& g){std::free(g.points);std::free(g.bounds);g={};}
+// Exact UTC bounds are gathered before first-level thinning. Only manually
+// confirmed pause intervals need storage; ordinary tracks allocate none.
+struct PauseRange {uint32_t begin=0,end=0;};
+struct TrackTiming {
+    static constexpr unsigned pause_limit=64;
+    uint32_t first=0,last=0;
+    PauseRange* pauses=nullptr;uint16_t count=0,capacity=0;bool limited=false;
+    void observe(uint32_t utc){if(!utc||!track_format::time_valid(utc))return;if(!first||utc<first)first=utc;last=std::max(last,utc);}
+    void normalize(){
+        if(!count)return;
+        std::sort(pauses,pauses+count,[](const PauseRange& a,const PauseRange& b){return a.begin<b.begin;});
+        unsigned n=0;for(unsigned i=0;i<count;++i){auto p=pauses[i];p.begin=std::max(p.begin,first);p.end=std::min(p.end,last);if(p.begin>=p.end)continue;
+            if(n&&p.begin<=pauses[n-1].end)pauses[n-1].end=std::max(pauses[n-1].end,p.end);else pauses[n++]=p;}
+        count=uint16_t(n);
+    }
+};
+struct TrackGeometry {sampling::Point* points=nullptr;TrackBounds* bounds=nullptr;unsigned count=0,capacity=0,original_count=0;TrackTiming timing{};};
+inline void track_geometry_release(TrackGeometry& g){std::free(g.points);std::free(g.bounds);std::free(g.timing.pauses);g={};}
 // Each block includes the preceding endpoint so skipping a distant block
 // cannot discard a segment crossing into the visible region.
 inline TrackBounds track_bounds(const TrackProjected* points,unsigned count,unsigned block){

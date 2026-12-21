@@ -37,6 +37,15 @@ int main(){
     const unsigned nc=turn.finish();CHECK(nc<=6&&corner[0].utc==base&&corner[nc-1].utc==base+40);
     bool kept=false;for(unsigned i=0;i<nc;++i)kept|=corner[i].utc==base+20;CHECK(kept);
 
+    // Timing significance is assigned on the original observed gap edge,
+    // never inferred from sampled intervals or turned into a segment break.
+    Point timed[12];Ref glance[5];Sampler<> timing(timed,12,{},60);
+    for(unsigned i=0;i<80;++i)CHECK(timing.push(point(i,0,i+(i>=40?1800:0))));
+    const auto nt=timing.finish();Sampler<Ref,RefAccess> again(glance,5,{timed,nt});
+    bool edge=false;for(unsigned i=0;i<nt;++i){if(timed[i].utc==base+39){CHECK(timed[i].importance==255&&!(timed[i].flags&(Start|GapAfter)));edge=true;}CHECK(again.push(reference(i,timed[i])));}
+    CHECK(edge);edge=false;for(unsigned i=0,n=again.finish();i<n;++i){Point v;CHECK((RefAccess{timed,nt}).read(glance[i],v));edge|=v.utc==base+39;}
+    CHECK(edge);
+
     // Check all odd/even and tiny budgets across a complete maximum-size
     // file; discarded segment boundaries must never bridge two journeys.
     static std::array<Point,map_budget+2> buffer;

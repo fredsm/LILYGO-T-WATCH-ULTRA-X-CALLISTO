@@ -49,12 +49,12 @@ bool full_path(const char* name,char (&out)[96]){return filename(name)&&snprintf
 int order(const char* a,const char* b){bool ua=!strncmp(a,"undated",7),ub=!strncmp(b,"undated",7);if(ua!=ub)return ua?-1:1;return strcmp(a,b);}
 // Scan filenames only. Never open child files from inside the directory visitor.
 // Keep the newest bounded batch below a cursor; recoverable backups are deduped.
-bool files_before(const char* before,Files& out){
+bool files_before(const char* before,Files& out,bool (*keep_going)(void*)=nullptr,void* context=nullptr){
     out=Files{};StorageAccess access;if(!access)return false;
     if(!SD.exists(maps::car_history_root))return true;
     unsigned examined=0;bool limit=false;
     auto add=[&](const char* name,bool dir){
-        if(++examined>32768){limit=true;return false;}
+        if(++examined>32768||(keep_going&&(examined==1||!(examined%32))&&!keep_going(context))){limit=true;return false;}
         if(dir||!name)return true;char canonical[filename_capacity];size_t n=strlen(name);
         constexpr char suffix[]=".secure-old";
         if(n>=sizeof(suffix)&&!strcmp(name+n-sizeof(suffix)+1,suffix))n-=sizeof(suffix)-1;
@@ -145,7 +145,7 @@ bool submit_change(Mutation::Op op,const Entry& e){
     auto* job=new(mem) Mutation{op,e,vault::session_epoch(),sd.media_generation};mutation.store(Status::Pending);
     if(!storage_submit_owned_completion(maps::car_history_root,job,sizeof(*job),change_work,sd.media_generation,change_complete,StoragePriority::Interactive)){mutation.store(Status::Unavailable);return false;}return true;
 }
-struct ReadJob {maps::Scope scope;uint32_t token,epoch,media;unsigned offset,limit;bool all,sample_for_map;};
+struct ReadJob {maps::Scope scope;uint32_t token,epoch,media;unsigned offset,limit;bool all,sample_for_map,temporary;};
 struct HistorySampleAccess {
     bool read(const Entry& e,maps::sampling::Point& out)const{out=e.map_point;return out.valid();}
     void update(Entry& e,uint8_t flags,uint8_t importance)const{e.map_point.flags=flags;e.map_point.importance=importance;}
@@ -160,12 +160,12 @@ bool read_work(const char*,const void* payload,size_t size){
     if(!m||!files||!result.entries){month_free(m);std::free(files);release(result,cap);return false;}
     if(j.sample_for_map)for(unsigned i=0;i<cap;++i)new(result.entries+i) Entry{};
     maps::sampling::Sampler<Entry,HistorySampleAccess> sampler(result.entries,j.sample_for_map?cap:0);
-    auto* rules=j.all?nullptr:static_cast<maps::LayerRules*>(storage_allocate(sizeof(maps::LayerRules)));
-    if(!j.all&&!rules){month_free(m);std::free(files);release(result,cap);return false;}
+    auto* rules=(j.all||j.temporary)?nullptr:static_cast<maps::LayerRules*>(storage_allocate(sizeof(maps::LayerRules)));
+    if(!j.all&&!j.temporary&&!rules){month_free(m);std::free(files);release(result,cap);return false;}
     if(rules){new(rules) maps::LayerRules{};maps::load_layer_rules(*rules);}
     bool root=j.all||maps::collection_selected(j.scope,maps::car_history_root);unsigned skip=j.offset;bool ok=true;
-    auto read=[&](const char* name){if(!read_current(j)){ok=false;return;}if(rules){char path[96];if(!full_path(name,path)||!maps::layer_rule(*rules,path).enabled)return;}auto r=read_month(name,*m);if(r!=Result::Ok){if(r!=Result::Missing){result.partial=true;if(!j.all)CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(r==Result::Invalid?maps::FileIssue::InvalidData:maps::FileIssue::Unavailable));}return;}
-        for(unsigned i=m->count;i>0;--i){if(skip){--skip;continue;}
+    auto read=[&](const char* name){if(!read_current(j)){ok=false;return;}if(rules){char path[96];if(!full_path(name,path)||!maps::layer_rule(*rules,path).enabled)return;}auto r=read_month(name,*m);if(r!=Result::Ok){if(r!=Result::Missing||j.temporary){result.partial=true;if(!j.all)CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(r==Result::Invalid?maps::FileIssue::InvalidData:maps::FileIssue::Unavailable));}return;}
+        ++result.files_loaded;for(unsigned i=m->count;i>0;--i){if(skip){--skip;continue;}
             if(j.sample_for_map){auto& e=m->entries[i-1];if(i==1||i==m->count)e.map_point.importance=255;if(!sampler.push(e)){ok=false;break;}}
             else {if(result.count==cap){result.more=true;break;}new(result.entries+result.count++) Entry(m->entries[i-1]);}}
     };
@@ -187,9 +187,9 @@ vault::Result inspect_file(const char* path){
     if(!valid_path(path))return Result::Invalid;auto* month=month_alloc();if(!month)return Result::Limit;auto r=read_month(strrchr(path,'/')+1,*month);month_free(month);return r;
 }
 bool valid_path(const char* path){if(!path)return false;size_t n=strlen(maps::car_history_root);return !strncmp(path,maps::car_history_root,n)&&path[n]=='/'&&filename(path+n+1);}
-bool list_folders(unsigned page,maps::FolderPage& out){out.count=0;out.more=false;if(!enabled()||page>=max_batches)return false;
+bool list_folders(unsigned page,maps::FolderPage& out,bool (*keep_going)(void*),void* context){out.count=0;out.more=false;if(!enabled()||page>=max_batches)return false;
     auto* mem=storage_allocate(sizeof(Files));auto* f=mem?new(mem) Files{}:nullptr;if(!f)return false;char cursor[filename_capacity]{};bool ok=true;
-    for(unsigned p=0;p<=page;++p){ok=files_before(cursor,*f);if(!ok||!f->count||p==page)break;if(!f->more){f->count=0;break;}strcpy(cursor,f->names[f->count-1]);}
+    for(unsigned p=0;p<=page;++p){ok=(!keep_going||keep_going(context))&&files_before(cursor,*f,keep_going,context);if(!ok||!f->count||p==page)break;if(!f->more){f->count=0;break;}strcpy(cursor,f->names[f->count-1]);}
     if(ok){out.count=f->count;out.more=f->more&&page+1<max_batches;for(unsigned i=0;i<f->count;++i){strcpy(out.names[i],f->names[i]);out.files[i]=true;}}std::free(f);return ok;}
 bool record(double lat,double lon,Source source,float accuracy,const char* name){Entry e;e.lat=lat;e.lon=lon;e.source=source;e.accuracy=accuracy;auto now=time(nullptr);e.time=now>1577836800?now:0;if(name){if(!name_ok(name))return false;strcpy(e.name,name);}return point_ok(e)&&submit_change(Mutation::Add,e);}
 bool erase(const Entry& e){return filename(e.file)&&e.id&&point_ok(e)&&submit_change(Mutation::Erase,e);}
@@ -197,11 +197,18 @@ bool clear_all(){return submit_change(Mutation::Clear,Entry{});}
 Status mutation_status(){return mutation.load();}
 uint32_t revision(){return rev.load();}
 void cancel_view(){std::lock_guard<std::mutex> guard(view_lock);++token;release(published,published_capacity);release(staging,staging_capacity);state=Status::Idle;}
-bool request_view(const maps::Scope* scope,unsigned offset,unsigned limit,bool sample_for_map){
+bool request_view(const maps::Scope* scope,unsigned offset,unsigned limit,bool sample_for_map,bool temporary_selection){
     if(!limit||limit>visible_limit||!enabled()||(scope&&!maps::valid_scope(*scope))||(sample_for_map&&(!scope||offset)))return false;
+    if(temporary_selection){
+        if(!sample_for_map||!scope||!maps::collection_count(*scope))return false;
+        for(unsigned i=0;i<maps::collection_count(*scope);++i)if(!valid_path(maps::collection_path(*scope,i)))return false;
+        // Each canonical shard has at most 32 entries. An explicit bounded
+        // selection does not need the full 512-location root-view allocation.
+        limit=std::min(limit,maps::collection_count(*scope)*rows_per_file);
+    }
     const auto sd=storage_stats();if(!sd.accepting)return false;
     auto* mem=storage_allocate(sizeof(ReadJob));if(!mem)return false;auto* j=new(mem) ReadJob{};
-    {std::lock_guard<std::mutex> guard(view_lock);if(pending){std::free(j);return false;}release(published,published_capacity);j->token=++token;running_token=j->token;view_epoch=j->epoch=vault::session_epoch();view_media=j->media=sd.media_generation;j->offset=offset;j->limit=limit;j->all=!scope;j->sample_for_map=sample_for_map;if(scope)j->scope=*scope;pending=true;state=Status::Pending;}
+    {std::lock_guard<std::mutex> guard(view_lock);if(pending){std::free(j);return false;}release(published,published_capacity);j->token=++token;running_token=j->token;view_epoch=j->epoch=vault::session_epoch();view_media=j->media=sd.media_generation;j->offset=offset;j->limit=limit;j->all=!scope;j->sample_for_map=sample_for_map;j->temporary=temporary_selection;if(scope)j->scope=*scope;pending=true;state=Status::Pending;}
     if(!storage_submit_owned_completion(maps::car_history_root,j,sizeof(*j),read_work,sd.media_generation,read_complete,StoragePriority::Background)){std::lock_guard<std::mutex> guard(view_lock);pending=false;state=Status::Unavailable;return false;}return true;
 }
 Status view_status(){std::lock_guard<std::mutex> guard(view_lock);if(state==Status::Ready&&(!storage_stats().accepting||!current(view_epoch,view_media))){release(published,published_capacity);state=Status::Unavailable;}return state;}

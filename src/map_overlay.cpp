@@ -234,18 +234,31 @@ GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,
         const unsigned capacity=std::min(estimate,std::min(detail_budget,sampling::map_budget));
         if(capacity){full.points=static_cast<sampling::Point*>(storage_allocate(size_t(capacity)*sizeof(sampling::Point)));if(full.points){full.capacity=capacity;for(unsigned i=0;i<capacity;++i)new(full.points+i) sampling::Point{};}}
     }
-    sampling::Sampler<> sampler(full.points,full.capacity);
+    sampling::Sampler<> sampler(full.points,full.capacity,{},std::max(60u,h.interval*3));
+    auto note_pause=[&](const track_format::Record& r){
+        auto& t=full.timing;if(!full.points||t.limited)return;
+        if(t.count==t.capacity){
+            if(t.capacity==TrackTiming::pause_limit){t.limited=true;return;}
+            unsigned cap=std::min(TrackTiming::pause_limit,t.capacity?unsigned(t.capacity)*2:8u);
+            auto* next=static_cast<PauseRange*>(storage_allocate(cap*sizeof(PauseRange)));
+            if(!next){t.limited=true;return;}
+            for(unsigned i=0;i<t.count;++i)new(next+i) PauseRange(t.pauses[i]);
+            std::free(t.pauses);t.pauses=next;t.capacity=uint16_t(cap);
+        }
+        new(t.pauses+t.count++) PauseRange{r.pause_start(),r.pause_end()};
+    };
     auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));
     if(!block){track_geometry_release(full);return GpxStatus::Unavailable;}
     const auto generation=storage_stats().media_generation;GpxStatus result=GpxStatus::Ready;
-    unsigned total=0,stride=1,last_kept=0;bool split=false;RoutePoint last{};
+    unsigned total=0,entries=0,stride=1,last_kept=0;bool split=false;RoutePoint last{};
     auto compact=[&](){unsigned write=0;bool gap=false;for(unsigned i=0;i<out.count;++i){gap|=out.points[i].starts_segment;if(!(i&1)){auto p=out.points[i];p.starts_segment|=gap;out.points[write++]=p;gap=false;}}split|=gap;out.count=write;stride*=2;last_kept=(write-1)*stride;};
     for(;;){
         if(storage_stats().media_generation!=generation||(keep_going&&!keep_going())){result=GpxStatus::Unavailable;break;}
-        const auto r=track_format::read_block(file,*block,total);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?GpxStatus::Unavailable:GpxStatus::Invalid;break;}
+        const auto r=track_format::read_block(file,*block,entries,h.version);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?GpxStatus::Unavailable:GpxStatus::Invalid;break;}
         for(unsigned i=0;i<block->count();++i){
-            const auto& record=block->records[i];RoutePoint p{record.lat(),record.lon(),record.split()||!total};last=p;split|=p.starts_segment;
-            if(full.points){sampling::Point sample;if(!sampling::from_track(sample,record,source)||!sampler.push(sample)){result=GpxStatus::Invalid;break;}}
+            const auto& record=block->records[i];++entries;if(record.pause()){note_pause(record);continue;}
+            full.timing.observe(record.utc());RoutePoint p{record.lat(),record.lon(),record.split()||!total};last=p;split|=p.starts_segment;
+            if(full.points){sampling::Point sample;if(!sampling::from_track(sample,record,source)){result=GpxStatus::Invalid;break;}if(!sampler.push(sample)){result=GpxStatus::Invalid;break;}}
             if(total%stride==0){
                 if(out.count==out.capacity){if(out.capacity<2){result=GpxStatus::Limit;break;}compact();}
                 if(total%stride==0){p.starts_segment|=split;out.points[out.count++]=p;last_kept=total;split=false;}
@@ -259,7 +272,7 @@ GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,
     if(result==GpxStatus::Ready&&last_kept!=total-1){if(out.count==out.capacity){if(out.capacity<2)result=GpxStatus::Limit;else compact();}if(result==GpxStatus::Ready){last.starts_segment|=split;out.points[out.count++]=last;}}
     if(result!=GpxStatus::Ready){track_geometry_release(full);reset(out);return result;}
     out.line_count=1;auto& line=out.lines[0];line=GpxLine{};line.track=line.recorded=true;line.count=out.count;line.simplified=out.count<total;
-    full.original_count=total;if(full.points)full.count=sampler.finish();
+    full.original_count=total;if(full.points){full.count=sampler.finish();full.timing.normalize();}
     const char* name=std::strrchr(path,'/');name=name?name+1:path;std::snprintf(line.name,sizeof(line.name),"%s",name);
     if(detail)*detail=full;else track_geometry_release(full);return GpxStatus::Ready;
 }

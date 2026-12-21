@@ -1,4 +1,5 @@
 #include "../../src/map_overlay_loader.h"
+#include "../../src/data_format.h"
 #include "../../src/map_overlay_view.h"
 #include "../../src/map_guidance.h"
 #include "../../src/track_file.h"
@@ -96,6 +97,46 @@ int main(){
     CHECK(overlay_scene()&&overlay_scene()->temporary&&overlay_scene()->files==1&&overlay_scene()->failed==1&&overlay_scene()->count==2);
     CHECK(overlay_scene()->tracks[0].count==2&&overlay_scene()->tracks[0].points[0].utc==1700000000u&&overlay_scene()->tracks[0].points[1].utc==1700000005u);
     CHECK(load_scope(scope)&&collection_selected(scope,"/map/Trails"));CHECK(load_layer_rules(rules)&&!layer_rule(rules,track).enabled);
+    {
+    // Read both native versions; a v2 pause entry is not a coordinate,
+    // and a plain segment break (e.g. GPS loss) is not a manual pause.
+    const char* native_events="/maps/mapsdata/Tracks/Events.trk";
+    auto nf=SD.open(native_events,FILE_WRITE);CHECK(track_format::write_header(nf,{1700000000,0,5,track_format::pause_version}));
+    track_format::Record ev[]={track_format::make(350000000,-800000000,1700000000,0,false,true,false),track_format::make_pause(1700000010,1700000050),track_format::make(350000360,-800000000,1700000060,0,false,true,false),track_format::make(350000360,-800000000,1700000200,0,false,true,false)};
+    track_format::Block eb;CHECK(!track_format::prepare(eb,0,ev,4));
+    CHECK(track_format::prepare(eb,0,ev,4,track_format::pause_version)&&eb.min_lat()==350000000&&eb.max_lat()==350000360);
+    CHECK(track_format::write_block(nf,eb));nf.close();
+    CHECK(data_format::identify("CTRK2\r\n",8)==data_format::Type::NativeTrack);
+    Scope event_selection;clear_collections(event_selection);CHECK(set_collection(event_selection,native_events,true));
+    overlay_cancel();CHECK(overlay_request(gen,&event_selection)&&storage_sim_pump()&&overlay_poll());
+    scene=overlay_scene();CHECK(scene&&scene->files==1&&scene->count==3&&scene->tracks[0].count==3);
+    const auto& timing=scene->tracks[0].timing;CHECK(timing.first==1700000000&&timing.last==1700000200&&timing.count==1&&!timing.limited);
+    CHECK(timing.pauses[0].begin==1700000010&&timing.pauses[0].end==1700000050);
+    CHECK(scene->tracks[0].points[1].split()&&scene->tracks[0].points[2].split());
+    CHECK(track_export::gpx(native_events)==track_export::Result::Saved);
+    auto exported=SD.open("/GPS/TrackExports/Events.gpx",FILE_READ);CHECK(exported);std::string xml;while(exported.available())xml+=char(exported.read());exported.close();
+    unsigned locations=0;for(size_t at=0;(at=xml.find("<trkpt ",at))!=std::string::npos;++at)++locations;
+    CHECK(locations==3&&SD.remove("/GPS/TrackExports/Events.gpx"));
+    overlay_cancel();CHECK(SD.remove(native_events));
+    }
+    {
+    // Bounded metadata storage degrades timing explicitly, not ordinary
+    // geometry. A file with many manual pauses still loads its real points.
+    const char* many="/maps/mapsdata/Tracks/ManyPauses.trk";
+    auto f=SD.open(many,FILE_WRITE);CHECK(track_format::write_header(f,{1700010000,0,5,track_format::pause_version}));
+    track_format::Record entries[64];entries[0]=track_format::make(350000000,-800000000,1700010000,0,false,true,false);
+    for(unsigned i=1;i<64;++i)entries[i]=track_format::make_pause(1700010000+i*10,1700010000+i*10+5);
+    track_format::Block b;CHECK(track_format::prepare(b,0,entries,64,track_format::pause_version)&&track_format::write_block(f,b));
+    entries[0]=track_format::make_pause(1700010640,1700010645);entries[1]=track_format::make_pause(1700010650,1700010655);
+    entries[2]=track_format::make(350000100,-800000000,1700010700,0,false,true,false);
+    CHECK(track_format::prepare(b,64,entries,3,track_format::pause_version)&&track_format::write_block(f,b));f.close();
+    b.records[0].bytes[4]^=1;CHECK(!track_format::validate(b,64,track_format::pause_version));
+    Scope selected;clear_collections(selected);CHECK(set_collection(selected,many,true));
+    overlay_cancel();CHECK(overlay_request(gen,&selected)&&storage_sim_pump()&&overlay_poll());
+    scene=overlay_scene();CHECK(scene&&scene->count==2&&scene->tracks[0].count==2);
+    CHECK(scene->tracks[0].timing.count==TrackTiming::pause_limit&&scene->tracks[0].timing.limited);
+    overlay_cancel();CHECK(SD.remove(many));
+    }
     // A collection containing only disabled geometry must not reserve a scene.
     Scope hidden_track;clear_collections(hidden_track);CHECK(set_collection(hidden_track,track,true));
     CHECK(save_map_settings(hidden_track,rules));overlay_cancel();

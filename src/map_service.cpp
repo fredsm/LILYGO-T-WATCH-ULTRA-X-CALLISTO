@@ -1,6 +1,7 @@
 #include "map_service.h"
 #include <cstring>
 #include "waypoint_groups.h"
+#include "car_history.h"
 namespace maps {
 bool valid_map_launch(const MapLaunchRequest& q){
     if(unsigned(q.intent)>unsigned(MapIntent::Navigate)||unsigned(q.caller)>unsigned(MapCaller::TrackLogger))return false;
@@ -8,9 +9,10 @@ bool valid_map_launch(const MapLaunchRequest& q){
     return !q.location.starts_segment&&q.location.lat_e7>=-900000000&&q.location.lat_e7<=900000000&&q.location.lon_e7>=-1800000000&&q.location.lon_e7<=1800000000;
 }
 bool valid_history_selection(MapCaller caller,const Scope& selection){
-    if((caller!=MapCaller::TrackLogger&&caller!=MapCaller::Waypoints)||!valid_scope(selection)||!collection_count(selection))return false;
+    if((caller!=MapCaller::TrackLogger&&caller!=MapCaller::Waypoints&&caller!=MapCaller::CarFinder)||!valid_scope(selection)||!collection_count(selection))return false;
     for(unsigned i=0;i<collection_count(selection);++i){const char* path=collection_path(selection,i);
         if(caller==MapCaller::Waypoints){char group[waypoint_group_name_capacity];if(!waypoints::from_path(path,group,sizeof(group)))return false;}
+        else if(caller==MapCaller::CarFinder){if(!car_history::valid_path(path))return false;}
         else{const size_t n=sizeof(track_data_root)-1;if(!in_folder(path,track_data_root)||path[n]!='/'||!path[n+1]||std::strchr(path+n+1,'/'))return false;}
     }return true;
 }

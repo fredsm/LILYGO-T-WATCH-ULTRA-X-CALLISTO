@@ -283,7 +283,7 @@ int main(){
  for(const auto& entry:sim_sd_files){
     if(entry.first.find("/maps/mapsdata/Tracks/Track-")!=0||!track_format::native_name(entry.first.c_str()))continue;
     auto f=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block b;
-    CHECK(track_format::read_header(f,h)&&h.interval==5&&track_format::read_block(f,b,0)==track_format::Read::Ready);
+    CHECK(track_format::read_header(f,h)&&h.interval==5&&h.version==track_format::pause_version&&track_format::read_block(f,b,0,h.version)==track_format::Read::Ready);
     native_saved=true;
  }
  CHECK(native_saved);

@@ -21,8 +21,8 @@ void release_scene(OverlayScene* scene){
 void prepare_track(TrackGeometry& g,const RoutePoint* points,const uint32_t* utc,unsigned count,unsigned quota,uint16_t source){
     if(!g.points&&count&&quota){
         const unsigned cap=std::min(count,quota);g.points=static_cast<sampling::Point*>(storage_allocate(size_t(cap)*sizeof(sampling::Point)));
-        if(g.points){g.capacity=cap;for(unsigned i=0;i<cap;++i)new(g.points+i) sampling::Point{};sampling::Sampler<> sampler(g.points,cap);
-            for(unsigned i=0;i<count;++i){const auto p=route_coordinate(points[i]);sampling::Point item;if(!sampling::make(item,p.lat,p.lon,utc?utc[i]:0,source,sampling::Kind::Track,points[i].starts_segment)||!sampler.push(item)){track_geometry_release(g);return;}}
+        if(g.points){g.capacity=cap;for(unsigned i=0;i<cap;++i)new(g.points+i) sampling::Point{};sampling::Sampler<> sampler(g.points,cap,{},60);
+            for(unsigned i=0;i<count;++i){const auto p=route_coordinate(points[i]);sampling::Point item;if(!sampling::make(item,p.lat,p.lon,utc?utc[i]:0,source,sampling::Kind::Track,points[i].starts_segment)){track_geometry_release(g);return;}g.timing.observe(item.utc);if(!sampler.push(item)){track_geometry_release(g);return;}}
             g.count=sampler.finish();g.original_count=count;}
     }
     if(!g.points)return;
@@ -116,9 +116,14 @@ bool work(const char*,const void* payload,size_t size){
             sampling::Demand line_demands[gpx_route_limit]{};unsigned line_quota[gpx_route_limit]{};
             for(unsigned j=0;j<data->line_count;++j)if(data->lines[j].recorded)line_demands[j].count=data->lines[j].count;
             sampling::quotas(line_demands,data->line_count,quota,line_quota);
+            // Multiple recorded GPX tracks in the same selected file share a
+            // wall-clock span. Separate files, not parser lines, define breaks.
+            TrackTiming gpx_timing;
+            if(l.kind==LayerKind::GPX&&data->utc)for(unsigned j=0;j<data->line_count;++j)if(data->lines[j].recorded)
+                for(unsigned k=0;k<data->lines[j].count;++k)gpx_timing.observe(data->utc[data->lines[j].first+k]);
             for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.first+=staging->count;unsigned index=staging->line_count++;staging->lines[index]=entry;
                 if(entry.recorded){auto& g=staging->tracks[index];if(j==0){g=detail;detail={};}
-                    if(l.kind!=LayerKind::NativeTrack)prepare_track(g,staging->points+entry.first,data->utc?data->utc+data->lines[j].first:nullptr,entry.count,line_quota[j],uint16_t(index));
+                    if(l.kind!=LayerKind::NativeTrack){prepare_track(g,staging->points+entry.first,data->utc?data->utc+data->lines[j].first:nullptr,entry.count,line_quota[j],uint16_t(index));if(g.points&&gpx_timing.first){g.timing.first=gpx_timing.first;g.timing.last=gpx_timing.last;}}
                     else prepare_track(g,nullptr,nullptr,0,0,uint16_t(index)); // build bounds for streamed samples
                     track_budget-=g.capacity;
                     if(job.sample_saved&&!g.points)staging->truncated=true;

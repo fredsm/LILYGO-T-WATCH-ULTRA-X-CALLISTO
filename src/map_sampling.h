@@ -21,7 +21,7 @@ struct Point {
     Kind kind()const{return Kind(flags&KindMask);}
     bool split()const{return flags&Start;}
     bool dated()const{return utc!=0&&track_format::time_valid(utc);}
-    bool valid()const{return y<=0x7fffffffu&&unsigned(kind())<=unsigned(Kind::CarHistory)&&!(flags&~(KindMask|Start|End|GapAfter))&&track_format::time_valid(utc);}
+    bool valid()const{return y<=0x7fffffffu&&unsigned(kind())<=unsigned(Kind::CarHistory)&&!(flags&~uint8_t(KindMask|Start|End|GapAfter))&&track_format::time_valid(utc);}
     map_geometry::Point world()const{return {double(x)/16777216.0,double(y)/8388608.0};}
 };
 static_assert(sizeof(Point)==16,"Bounded map sampling record");
@@ -105,9 +105,10 @@ inline bool quotas(const Demand* demand,unsigned n,unsigned budget,unsigned* out
 // No heap, sorting, I/O or UI dependencies. Caller owns the bounded buffer.
 template<class Record=Point,class Access=PointAccess> class Sampler {
     Record* out_;unsigned capacity_,count_=0,seen_=0,stride_=1,fill_=0;
-    Access access_;Record previous_{},before_{},bucket_{};bool finished_=false,discarded_cut_=false;
+    Access access_;unsigned raw_gap_seconds_=0;Record previous_{},before_{},bucket_{};bool finished_=false,discarded_cut_=false;
     Point value(const Record& r)const{Point p{};access_.read(r,p);return p;}
     void flag(Record& r,uint8_t flags){const auto p=value(r);access_.update(r,p.flags|flags,p.importance);}
+    void importance(Record& r,uint8_t value){const auto p=this->value(r);access_.update(r,p.flags,std::max(p.importance,value));}
     void score(Record& r,const Record& a,const Record& c){const auto p=value(r);access_.update(r,p.flags,std::max(p.importance,bend(value(a),p,value(c))));}
     static unsigned rank(const Point& p){return (p.flags&(Start|End|GapAfter))?3u:p.kind()!=Kind::Track?2u:1u;}
     Record merge(Record a,Record b){
@@ -135,13 +136,24 @@ template<class Record=Point,class Access=PointAccess> class Sampler {
         if(++fill_==stride_){out_[count_++]=bucket_;fill_=0;}
     }
 public:
-    Sampler(Record* output,unsigned capacity,Access access={}):out_(output),capacity_(output&&capacity<=map_budget?capacity:0),access_(access){}
+    Sampler(Record* output,unsigned capacity,Access access={},unsigned raw_gap_seconds=0):out_(output),capacity_(output&&capacity<=map_budget?capacity:0),access_(access),raw_gap_seconds_(raw_gap_seconds){}
     unsigned seen()const{return seen_;}
     bool push(Record r){
         Point p;if(finished_||!capacity_||seen_==track_format::file_point_limit||!access_.read(r,p)||!p.valid())return false;
         if(seen_){const auto last=value(previous_);if(last.source!=p.source||last.kind()!=p.kind())return false;}
         if(!seen_){if(p.kind()==Kind::Track)flag(r,Start);out_[0]=previous_=r;count_=seen_=1;return true;}
-        if(p.kind()==Kind::Track&&(p.flags&Start))flag(previous_,End);
+        if(p.kind()==Kind::Track){
+            if(p.flags&Start)flag(previous_,End);
+            // Prioritize the actual location before a large ORIGINAL gap,
+            // and its following observation. This is temporal importance,
+            // not stop detection or a new geometric discontinuity. The next
+            // sampling level inherits the score; it doesn't infer gaps from
+            // already-thinned points.
+            const auto last=value(previous_);
+            if(raw_gap_seconds_&&p.dated()&&last.dated()&&p.utc>last.utc&&p.utc-last.utc>=raw_gap_seconds_){
+                importance(previous_,255);importance(r,240);
+            }
+        }
         if(seen_==1)out_[0]=previous_;
         else {score(previous_,before_,r);interior(previous_);}
         before_=previous_;previous_=r;++seen_;return true;

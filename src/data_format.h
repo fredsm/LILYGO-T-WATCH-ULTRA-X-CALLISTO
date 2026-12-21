@@ -60,7 +60,7 @@ inline Type identify(const void* data,size_t size){
     const char* p=static_cast<const char*>(data);const char* end=p+size;
     if(starts(p,end,"PMTiles")&&size>=8&&static_cast<unsigned char>(p[7])==3)return Type::PMTiles;
     if(starts(p,end,"PMTSPLIT1\n"))return Type::SplitArchive;
-    if(size>=8&&!std::memcmp(p,"CTRK1\r\n",8))return Type::NativeTrack;
+    if(size>=8&&(!std::memcmp(p,"CTRK1\r\n",8)||!std::memcmp(p,"CTRK2\r\n",8)))return Type::NativeTrack;
     if(starts(p,end,"TWENC"))return Type::Protected;
     if(starts(p,end,waypoint_header)||starts(p,end,waypoint_header_v2))return Type::Waypoints;
     if(starts(p,end,car_header))return Type::CarHistory;

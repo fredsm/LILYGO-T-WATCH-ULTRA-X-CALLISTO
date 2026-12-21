@@ -1,4 +1,5 @@
 #pragma once
+namespace maps {struct Scope;}
 
 // Save the current GPS fix as your parking spot. The saved-location view
 // needs no Car GPS lease; Find Car explicitly starts arrow + distance guidance
@@ -13,3 +14,5 @@ void car_screen_stop();
 
 bool car_screen_back();
 bool car_screen_history_visible();
+// UI-only return from a temporary history map; copies selection before unload.
+void car_screen_history_return(const maps::Scope& selection);

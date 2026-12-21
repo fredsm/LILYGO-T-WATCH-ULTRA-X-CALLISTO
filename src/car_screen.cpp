@@ -9,6 +9,10 @@
 #include "vault_manager.h"
 #include <cstring>
 #include <initializer_list>
+#include <atomic>
+#include <mutex>
+#include <new>
+#include <cstdlib>
 #include "gps_screen.h"
 #include "tools_screen.h"
 #include <lvgl.h>
@@ -47,7 +51,30 @@ static uint32_t history_epoch=0,history_media=0,history_rev=0,history_retry=0;
 static bool history_requested=false,history_detail=false,history_confirm=false,history_clear_all=false,history_mutating=false;
 static const char* history_notice="";
 static car_history::Status history_last=car_history::Status::Idle;
+// Temporary file picker: UI owns the selection/page, the storage worker
+// owns a bounded staging page. Completion publishes only to the matching
+// session token, never to LVGL. No extra tasks or timers.
+static maps::Scope* file_pick=nullptr;
+static lv_obj_t* file_body=nullptr;
+static maps::FolderPage *file_page_data=nullptr,*file_staging=nullptr,*file_result=nullptr;
+static std::atomic<uint32_t> file_token{1};
+static std::mutex file_lock;
+static bool file_pending=false,file_ready=false,file_ok=false,file_waiting=false;
+static uint32_t file_running=0,file_source=0;
+static unsigned file_page=0;
+static const char* file_message="";
+struct CarFileJob {uint32_t token,epoch,media,revision,source;unsigned page;};
 static void render_history();
+static void render_file_picker();
+static void file_picker_open(maps::Scope* selection=nullptr);
+static void file_picker_request();
+static void file_picker_tick();
+static void file_page_free(maps::FolderPage*& page){if(page){encryption::clear(page,sizeof(*page));std::free(page);page=nullptr;}}
+static void file_picker_close(){
+    {std::lock_guard<std::mutex> guard(file_lock);++file_token;file_page_free(file_result);file_ready=false;}
+    file_page_free(file_page_data);if(file_pick){encryption::clear(file_pick,sizeof(*file_pick));std::free(file_pick);file_pick=nullptr;}
+    file_waiting=false;file_message="";file_body=nullptr;
+}
 static void refresh();
 // Leaving explicitly requested guidance also releases only the Car claim.
 // Other GPS consumers and the configured Auto warm-retention policy remain
@@ -55,13 +82,13 @@ static void refresh();
 static void saved_view(){s_view=CarView::Saved;s_guiding=false;gps_manager_release(GpsClient::Car);}
 static bool car_awake(){return !power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!power_shutting_down();}
 static bool car_controls_allowed(){return s_active&&car_screen_is_active()&&!history_panel&&car_awake()&&tool_policy_enabled("tool:gps/car");}
-static void close_history(){if(!history_panel)return;car_history::cancel_view();lv_obj_delete(history_panel);history_panel=nullptr;encryption::clear(&history_selected,sizeof(history_selected));history_requested=history_detail=history_confirm=history_mutating=false;if(s_timer)lv_timer_set_period(s_timer,1000);}
-static bool history_valid(){return history_panel&&history_epoch==vault::session_epoch()&&history_media==storage_stats().media_generation&&tool_policy_enabled("tool:gps/car")&&!power_screen_off()&&!power_screen_locked();}
+static void close_history(){if(!history_panel)return;file_picker_close();car_history::cancel_view();lv_obj_delete(history_panel);history_panel=nullptr;encryption::clear(&history_selected,sizeof(history_selected));history_requested=history_detail=history_confirm=history_mutating=false;if(s_timer)lv_timer_set_period(s_timer,1000);}
+static bool history_valid(){return history_panel&&history_epoch==vault::session_epoch()&&history_media==storage_stats().media_generation&&tool_policy_enabled("tool:gps/car")&&car_awake();}
 static void history_reload(){car_history::cancel_view();history_requested=false;history_last=car_history::Status::Idle;history_retry=0;history_detail=history_confirm=false;encryption::clear(&history_selected,sizeof(history_selected));render_history();}
-static void history_button(const char* title,lv_event_cb_t cb,uintptr_t arg=0){auto* b=lv_button_create(history_panel);lv_obj_set_size(b,340,45);lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));}
-static void history_label(const char* text){auto* l=lv_label_create(history_panel);lv_obj_set_width(l,340);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,text);lv_obj_set_style_text_color(l,lv_color_white(),0);}
+static lv_obj_t* history_button(const char* title,lv_event_cb_t cb,uintptr_t arg=0,lv_obj_t* parent=nullptr,int width=340){auto* b=lv_button_create(parent?parent:history_panel);lv_obj_set_size(b,width,file_pick?52:45);lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_set_style_text_color(l,lv_color_white(),0);if(file_pick)lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));return b;}
+static void history_label(const char* text,lv_obj_t* parent=nullptr){auto* l=lv_label_create(parent?parent:history_panel);lv_obj_set_width(l,340);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,text);lv_obj_set_style_text_color(l,lv_color_white(),0);}
 static void render_history(){
-    if(!history_panel)return;lv_obj_clean(history_panel);history_label("CAR LOCATION HISTORY");
+    if(!history_panel)return;if(file_pick){render_file_picker();return;}lv_obj_add_flag(history_panel,LV_OBJ_FLAG_SCROLLABLE);lv_obj_clean(history_panel);history_label("CAR LOCATION HISTORY");
     if(*history_notice)history_label(history_notice);
     if(history_mutating){history_label("Updating history...");history_button("Back to Car Finder",[](lv_event_t*){close_history();});return;}
     if(history_confirm){history_label(history_clear_all?"Clear all saved car history? Current car location is kept.":"Delete this history entry?");
@@ -76,6 +103,7 @@ static void render_history(){
         history_button("Delete entry",[](lv_event_t*){history_confirm=true;history_clear_all=false;render_history();});history_button("Back to history",[](lv_event_t*){history_detail=false;render_history();});return;}
     history_button("Back to Car Finder",[](lv_event_t*){close_history();});
     if(!storage_stats().accepting){history_label("SD unavailable. Current car location is still available.");return;}
+    history_button("Select files for map",[](lv_event_t*){if(history_valid())file_picker_open();});
     auto* v=car_history::view();
     if(!history_requested||car_history::view_status()==car_history::Status::Pending){history_label("Reading history...");return;}
     if(!v){history_label("Could not read history. Check storage or Vault access.");history_button("Retry",[](lv_event_t*){history_reload();});return;}
@@ -86,12 +114,127 @@ static void render_history(){
     if(v->more)history_button("Older locations",[](lv_event_t*){history_offset+=history_page_size;history_reload();});
     history_button("Clear history",[](lv_event_t*){history_confirm=history_clear_all=true;render_history();});
 }
+static bool file_job_current(void* payload){
+    const auto& j=*static_cast<const CarFileJob*>(payload);const auto sd=storage_stats();
+    return j.token==file_token.load()&&sd.accepting&&j.media==sd.media_generation&&j.epoch==vault::session_epoch()&&
+           j.revision==car_history::revision()&&j.source==maps::map_source_revision()&&tool_policy_enabled("tool:gps/car");
+}
+static bool file_read_work(const char*,const void* payload,size_t size){
+    if(size!=sizeof(CarFileJob)||!file_job_current(const_cast<void*>(payload)))return false;
+    auto* mem=storage_allocate(sizeof(maps::FolderPage));if(!mem)return false;
+    file_staging=new(mem) maps::FolderPage{};
+    const auto& j=*static_cast<const CarFileJob*>(payload);
+    return car_history::list_folders(j.page,*file_staging,file_job_current,const_cast<void*>(payload))&&file_job_current(const_cast<void*>(payload));
+}
+static void file_read_complete(bool ok){
+    std::lock_guard<std::mutex> guard(file_lock);file_pending=false;
+    if(file_running==file_token.load()){
+        file_page_free(file_result);file_ok=ok;file_ready=true;
+        if(ok){file_result=file_staging;file_staging=nullptr;}
+    }
+    file_page_free(file_staging);
+}
+static void file_picker_submit(){
+    if(!file_pick||!file_waiting)return;
+    {std::lock_guard<std::mutex> guard(file_lock);if(file_pending)return;}
+    if(!history_valid()||!storage_stats().accepting){file_waiting=false;file_message="SD unavailable.";render_file_picker();return;}
+    auto* mem=storage_allocate(sizeof(CarFileJob));
+    if(!mem){file_waiting=false;file_message="Not enough memory. Refresh to retry.";render_file_picker();return;}
+    auto* job=new(mem) CarFileJob{file_token.load(),history_epoch,history_media,history_rev,file_source,file_page};
+    {
+        std::lock_guard<std::mutex> guard(file_lock);
+        if(file_pending){std::free(job);return;}
+        file_pending=true;file_running=job->token;
+    }
+    file_waiting=false;
+    if(!storage_submit_owned_completion(maps::car_history_root,job,sizeof(*job),file_read_work,history_media,file_read_complete,StoragePriority::Background)){
+        {std::lock_guard<std::mutex> guard(file_lock);file_pending=false;}
+        file_message="SD unavailable. Refresh to retry.";render_file_picker();
+    }
+}
+static void file_picker_request(){
+    {std::lock_guard<std::mutex> guard(file_lock);++file_token;file_page_free(file_result);file_ready=false;}
+    file_page_free(file_page_data);
+    file_waiting=true;file_message="Reading history files...";
+    if(file_body)lv_obj_scroll_to_y(file_body,0,LV_ANIM_OFF);render_file_picker();file_picker_submit();
+}
+static lv_obj_t* file_button_row(){
+    auto* row=lv_obj_create(history_panel);lv_obj_remove_style_all(row);lv_obj_set_size(row,340,52);
+    lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW);lv_obj_set_flex_align(row,LV_FLEX_ALIGN_SPACE_BETWEEN,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);return row;
+}
+static void render_file_picker(){
+    if(!history_panel||!file_pick)return;
+    const int scroll=file_body?lv_obj_get_scroll_y(file_body):0;
+    lv_obj_clean(history_panel);file_body=nullptr;lv_obj_clear_flag(history_panel,LV_OBJ_FLAG_SCROLLABLE);
+    history_label("CAR HISTORY FILES");
+    char summary[80];snprintf(summary,sizeof(summary),"%u / %u selected  |  Page %u",maps::collection_count(*file_pick),maps::collection_limit,file_page+1);history_label(summary);
+    auto* actions=file_button_row();
+    history_button("Back to history",[](lv_event_t*){file_picker_close();history_notice="";history_reload();},0,actions,166);
+    auto* view=history_button("View on map",[](lv_event_t*){
+        if(!history_valid()||!file_pick||!maps::collection_count(*file_pick))return;
+        auto status=maps::maps_open_history(maps::MapCaller::CarFinder,*file_pick);
+        if(status!=maps::MapServiceStatus::Ready){file_message=maps::map_service_status_name(status);render_file_picker();}
+    },0,actions,166);
+    if(!maps::collection_count(*file_pick)||!storage_stats().accepting)lv_obj_add_state(view,LV_STATE_DISABLED);
+    // Only the file rows scroll; View, Back and pagination remain reachable.
+    file_body=lv_obj_create(history_panel);lv_obj_remove_style_all(file_body);lv_obj_set_size(file_body,350,252);
+    lv_obj_set_style_pad_row(file_body,6,0);lv_obj_set_flex_flow(file_body,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(file_body,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scroll_dir(file_body,LV_DIR_VER);lv_obj_add_flag(file_body,LV_OBJ_FLAG_SCROLLABLE);lv_obj_clear_flag(file_body,LV_OBJ_FLAG_GESTURE_BUBBLE);
+    if(*file_message)history_label(file_message,file_body);
+    if(file_page_data){
+        if(!file_page_data->count)history_label("No saved history files on this page.",file_body);
+        for(unsigned i=0;i<file_page_data->count;++i){
+            char path[maps::scope_path_capacity],caption[88];snprintf(path,sizeof(path),"%s/%s",maps::car_history_root,file_page_data->names[i]);
+            const bool checked=maps::collection_selected(*file_pick,path);
+            snprintf(caption,sizeof(caption),"[%c] %s",checked?'x':' ',file_page_data->names[i]);
+            auto* b=history_button(caption,[](lv_event_t* e){
+                if(!history_valid()||!file_pick||!file_page_data)return;
+                unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=file_page_data->count)return;
+                char path[maps::scope_path_capacity];snprintf(path,sizeof(path),"%s/%s",maps::car_history_root,file_page_data->names[i]);
+                if(!car_history::valid_path(path)||!maps::set_collection(*file_pick,path,!maps::collection_selected(*file_pick,path)))file_message="Select up to eight files.";
+                else file_message="";
+                render_file_picker();
+            },i,file_body,334);
+            lv_obj_set_style_bg_color(b,lv_color_hex(checked?0x20634E:0x172B39),0);
+        }
+    }
+    auto* pages=file_button_row();
+    auto* previous=history_button("Previous",[](lv_event_t*){if(file_page){--file_page;file_picker_request();}},0,pages,110);
+    history_button("Refresh",[](lv_event_t*){if(history_valid()&&file_pick)file_picker_request();},0,pages,110);
+    auto* next=history_button("Next",[](lv_event_t*){if(file_page_data&&file_page_data->more){++file_page;file_picker_request();}},0,pages,110);
+    if(!file_page)lv_obj_add_state(previous,LV_STATE_DISABLED);
+    if(!file_page_data||!file_page_data->more)lv_obj_add_state(next,LV_STATE_DISABLED);
+    lv_obj_update_layout(history_panel);lv_obj_scroll_to_y(file_body,scroll,LV_ANIM_OFF);
+}
+static void file_picker_open(maps::Scope* selection){
+    file_picker_close();
+    auto* mem=selection?selection:static_cast<maps::Scope*>(storage_allocate(sizeof(maps::Scope)));
+    if(!mem){history_notice="Not enough memory.";render_history();return;}
+    file_pick=mem;if(!selection){new(file_pick) maps::Scope{};maps::clear_collections(*file_pick);}
+    car_history::cancel_view();history_requested=false;history_detail=history_confirm=false;
+    encryption::clear(&history_selected,sizeof(history_selected));history_rev=car_history::revision();file_source=maps::map_source_revision();file_page=0;
+    file_picker_request();
+}
+static void file_picker_tick(){
+    if(!storage_stats().accepting){close_history();return;}
+    auto revision=car_history::revision(),source=maps::map_source_revision();
+    if(history_rev!=revision||file_source!=source){history_rev=revision;file_source=source;file_picker_request();return;}
+    bool redraw=false;
+    {std::lock_guard<std::mutex> guard(file_lock);if(file_ready){
+        file_ready=false;file_page_free(file_page_data);file_page_data=file_result;file_result=nullptr;
+        file_message=file_ok?"":"Could not read history files. Refresh to retry.";redraw=true;
+    }}
+    if(redraw)render_file_picker();
+    if(file_waiting)file_picker_submit();
+}
 static void open_history(lv_event_t*){
     if(history_panel)return;history_panel=lv_obj_create(s_screen);lv_obj_set_size(history_panel,410,502);lv_obj_center(history_panel);lv_obj_set_style_radius(history_panel,0,0);lv_obj_set_style_bg_color(history_panel,lv_color_black(),0);lv_obj_set_style_bg_opa(history_panel,LV_OPA_COVER,0);lv_obj_set_style_pad_all(history_panel,22,0);lv_obj_set_style_pad_row(history_panel,8,0);lv_obj_set_flex_flow(history_panel,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(history_panel,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     if(s_timer)lv_timer_set_period(s_timer,500);history_epoch=vault::session_epoch();history_media=storage_stats().media_generation;history_rev=car_history::revision();history_offset=0;history_notice="";history_reload();
 }
 static void history_tick(){
     if(!history_valid()){close_history();return;}
+    if(file_pick){file_picker_tick();return;}
     const auto rev=car_history::revision();if(rev!=history_rev){history_rev=rev;if(history_mutating&&history_clear_all&&car_history::mutation_status()==car_history::Status::More){if(car_history::clear_all())return;history_notice="History partially cleared; retry to continue.";history_mutating=false;}if(history_mutating){history_notice=car_history::mutation_status()==car_history::Status::Ready?"History updated.":"History update incomplete. Check SD or Vault access.";history_mutating=false;history_offset=0;}history_reload();}
     if(!history_requested&&storage_stats().accepting&&(!history_retry||int32_t(millis()-history_retry)>=0)){history_requested=car_history::request_view(nullptr,history_offset,history_page_size);history_retry=millis()+1000;}
     if(history_requested&&!history_detail&&!history_confirm&&!history_mutating){auto status=car_history::view_status();if(status!=history_last){history_last=status;render_history();}}
@@ -389,8 +532,20 @@ bool car_screen_guidance_active(){
 bool car_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
 bool car_screen_history_visible(){return car_screen_is_active()&&history_panel;}
 bool car_screen_back(){
-    if(car_screen_history_visible()){if(history_confirm){history_confirm=false;render_history();}else if(history_detail){history_detail=false;render_history();}else close_history();return true;}
+    if(car_screen_history_visible()){if(file_pick){file_picker_close();history_notice="";history_reload();}else if(history_confirm){history_confirm=false;render_history();}else if(history_detail){history_detail=false;render_history();}else close_history();return true;}
     if(car_screen_is_active()&&(s_view==CarView::Find||s_view==CarView::Update)&&car_finder_has()){saved_view();refresh();return true;}
     return false;
+}
+void car_screen_history_return(const maps::Scope& selection){
+    // The map owns the incoming selection and frees it on screen unload.
+    auto* copy=static_cast<maps::Scope*>(storage_allocate(sizeof(maps::Scope)));
+    if(copy)new(copy) maps::Scope(selection);
+    car_screen_show();
+    if(car_screen_is_active()&&car_awake()){
+        open_history(nullptr);
+        if(copy){file_picker_open(copy);copy=nullptr;}
+        else {history_notice="Not enough memory to restore file selection.";render_history();}
+    }
+    if(copy){encryption::clear(copy,sizeof(*copy));std::free(copy);}
 }
 void car_screen_stop(){close_history();s_active=false;s_guiding=false;s_view=CarView::Park;gps_manager_release(GpsClient::Car);}

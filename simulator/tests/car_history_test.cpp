@@ -49,6 +49,14 @@ int main(){
     static maps::LayerRules rules;auto rule=maps::layer_rule(rules,path);rule.enabled=false;
     CHECK(maps::set_layer_rule(rules,rule)&&maps::save_map_settings(one,rules));
     CHECK(request_view(&one,0,visible_limit)&&view()->count==0);cancel_view();
+    // Temporary explicit file selection bypasses only persistent display
+    // rules, never encryption/grants or the canonical file validator.
+    CHECK(!request_view(&selected,0,visible_limit,true,true));
+    CHECK(!request_view(&one,0,visible_limit,false,true));
+    CHECK(request_view(&one,0,visible_limit,true,true)&&view()->count==2&&view()->files_loaded==1);cancel_view();
+    CHECK(!maps::layer_rule(rules,path).enabled);
+    maps::Scope missing;maps::clear_collections(missing);CHECK(maps::set_collection(missing,"/maps/mapsdata/car_location_history/2001-01-0000.csv",true));
+    CHECK(request_view(&missing,0,visible_limit,true,true)&&view()->count==0&&view()->partial&&view()->files_loaded==0);cancel_view();
     CHECK(request_view(nullptr,0,visible_limit)&&view()->count==2);cancel_view();
     rule.enabled=true;CHECK(maps::set_layer_rule(rules,rule)&&maps::save_map_settings(one,rules));
     // A damaged file remains selectable; it is ignored with a partial report.
@@ -153,6 +161,8 @@ int main(){
     CHECK(sim_sd_files.at(path)->compare(0,5,"TWENC")==0);
     CHECK(request_view(&selected,0,visible_limit)&&view()->count==1);cancel_view();
     CHECK(vault::set_locked()==vault::Result::Ok);CHECK(request_view(&selected,0,visible_limit)&&view()->count==0&&view()->partial);cancel_view();
+    maps::Scope protected_file;maps::clear_collections(protected_file);CHECK(maps::set_collection(protected_file,path,true));
+    CHECK(request_view(&protected_file,0,visible_limit,true,true)&&view()->count==0&&view()->partial);cancel_view();
     CHECK(clear_all()&&mutation_status()==Status::Failed&&SD.exists(path));CHECK(storage_stats().local_users==0);
     return 0;
 }

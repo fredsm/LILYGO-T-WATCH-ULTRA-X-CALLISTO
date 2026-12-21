@@ -22,7 +22,7 @@ The central UI-owned service stores one reliable last-known timestamped location
 * Car Finder saves a parking position. Once saved (or restored from history), the normal view is passive and releases the Car GPS lease. Find Car explicitly acquires GPS and displays distance and direction, and Back returns to the saved view. Map retains the existing explicit Maps navigation action; Clear does not start another receiver session. Update on the saved view acquires GPS for an explicit new save without replacing the current location prematurely. Opening the empty parking view still acquires GPS for Save. Other consumers and configured warm retention are unchanged.
 * Maps uses local SD tiles at /map/z/x/y.png and cached location when no live fix exists.
 * Waypoints holds up to 128 named positions per group under `/maps/mapsdata/Waypoints/*.csv`. Default starts empty until first save; old unidentified files are never imported. Group CSV accepts version 1 and version 2 `#CALLISTO,WAYPOINTS,` metadata rows for numeric/alphabetic sequence counters. Version 2 adds UTC seconds as the fourth field (0 if unavailable); version 1 stays readable, and is upgraded only when a group is successfully saved. Undated locations remain usable in normal Maps but are excluded from future playback. Names remain limited to 24 characters. The active editing session has no independent GPS lease; every point is persisted immediately. Maps can select individual groups or the folder, with a 512-point PSRAM cache, projected coordinates, and density-aware labels. Search streams groups and retains the normal result budget. The shared Waypoints Vault key policy applies to all files; group-wide key changes after creation are blocked rather than allowing a downgrade or stranding plaintext groups.
-* Track Logger starts only on request and retains its GPS lease across screen changes, lock and display blanking. The 1/5/15/30 s sampling deadline runs independently of receiver updates on the UI service tick. The newest eligible unrecorded fix can be sampled at the deadline even during a temporary internal fix loss, with its original acquisition time (watch UTC estimated using monotonic fix age; external provider UTC when available). Already recorded fixes are never replayed. Fresh observations less than 3 m from the last stored position are skipped before both the pending SD buffer and the live Maps geometry; the sampling deadline still advances. The first point and actual segment boundaries bypass the movement filter, and gradual movement accumulates against the last stored position. An authorized unpaused Stop likewise captures the most recent eligible unrecorded observation (even below 3 m and before the deadline) with its acquisition timestamp, without redrawing live geometry or duplicating an already recorded fix. No fix is fabricated if none was available. A cached unchanged position is not duplicated at a missed-fix deadline. Pauses, source changes and gaps of at least 15 s between eligible fixes break segments. A bounded 256-record PSRAM buffer plus one reserved terminal record receives samples immediately; every 60 s, or when full/stopping, immutable batches of at most 64 records append checksummed blocks to /maps/mapsdata/Tracks/.recording.trk through the storage worker. RAM records are reclaimed only on acknowledged completion. Under queue pressure recording continues until the buffer fills; then it reports the stall and starts a new segment when recording resumes. Stop drains batches before native track publication; controlled shutdown services the same pipeline before storage admission closes. Accepted write failures retain unconfirmed RAM and stop recording; explicit Recover validates the journal identity, acknowledged-prefix checksum and complete ambiguous blocks, publishes the durable portion (recovering only a torn tail), and writes the remaining RAM into a new part. No blind re-append. Sudden power loss can lose uncheckpointed RAM and persistent SD failure prevents a guarantee of final save. If a valid journal cannot be verified, the pending RAM remains blocked for recovery rather than writing duplicates. Each native part rotates at 65,536 points, without ending the recording; the saved path remains native and GPX is an explicit export. Parts use unique UTC/undated names and are accessible through Track Logger History and Map Collections. No network access is involved. Legacy /gps_tracks.csv can be converted on desktop using tools/convert_tracks.py (original retained, no fabricated timestamps).
+* Track Logger starts only on request and retains its GPS lease across screen changes, lock and display blanking. The 1/5/15/30 s sampling deadline runs independently of receiver updates on the UI service tick. The newest eligible unrecorded fix can be sampled at the deadline even during a temporary internal fix loss, with its original acquisition time (watch UTC estimated using monotonic fix age; external provider UTC when available). Already recorded fixes are never replayed. Fresh observations less than 3 m from the last stored position are skipped before both the pending SD buffer and the live Maps geometry; the sampling deadline still advances. The first point and actual segment boundaries bypass the movement filter, and gradual movement accumulates against the last stored position. An authorized unpaused Stop likewise captures the most recent eligible unrecorded observation (even below 3 m and before the deadline) with its acquisition timestamp, without redrawing live geometry or duplicating an already recorded fix. No fix is fabricated if none was available. A cached unchanged position is not duplicated at a missed-fix deadline. Pauses, source changes and gaps of at least 15 s between eligible fixes break segments. A bounded 256-entry PSRAM buffer plus eight reserved manual-pause entries and one reserved terminal record receives samples immediately; every 60 s, or when full/stopping, immutable batches of at most 64 records append checksummed blocks to /maps/mapsdata/Tracks/.recording.trk through the storage worker. RAM records are reclaimed only on acknowledged completion. Under queue pressure recording continues until the buffer fills; then it reports the stall and starts a new segment when recording resumes. Stop drains batches before native track publication; controlled shutdown services the same pipeline before storage admission closes. Accepted write failures retain unconfirmed RAM and stop recording; explicit Recover validates the journal identity, acknowledged-prefix checksum and complete ambiguous blocks, publishes the durable portion (recovering only a torn tail), and writes the remaining RAM into a new part. No blind re-append. Sudden power loss can lose uncheckpointed RAM and persistent SD failure prevents a guarantee of final save. If a valid journal cannot be verified, the pending RAM remains blocked for recovery rather than writing duplicates. Each native part rotates at 65,536 wire entries, without ending the recording; the saved path remains native and GPX is an explicit export. Parts use unique UTC/undated names and are accessible through Track Logger History and Map Collections. No network access is involved. Legacy /gps_tracks.csv can be converted on desktop using tools/convert_tracks.py (original retained, no fabricated timestamps).
 * A local stationary reminder is independent of track samples and SD writes. After 15 minutes of fresh, usable GPS observations within 3 m of a fixed anchor, it offers Pause (resume in Track Logger), Stop (normal asynchronous finalization), or Cancel (continue recording without another reminder for this stationary episode). Movement of at least 3 m, a source change, a gap of at least 15 s, or pause/resume starts a new observation interval. The reminder is deferred while the display is off, locked, in a motion glance, or showing sensitive content, a keyboard, another top-layer modal or active touch; it never wakes or unlocks the watch. The same stationary interval automatically invokes the normal Stop path at 60 minutes of fresh observations within the 3 m anchor, regardless of Cancel or whether a display is available. No second timer, task, or GPS lease is introduced. Finalization uses the existing storage pipeline: the one-time result notice reports success only after acknowledged publication, otherwise it directs the user to Recover. The result defers on the same display/privacy conditions and is retained in RAM until acknowledged. No track format or checkpoint change.
 * Track Logger presents a full-width primary Start, Stop, or Recover action according to recorder state. Pause/Resume is shown only while recording; the interval selector is hidden while recording, saving or awaiting known recovery. Start is unavailable while finalizing or when an interrupted journal requires recovery. A bounded, read-only Storage Manager job checks the native and legacy journal paths on tool entry, media change or return to idle; no periodic SD scan is performed. Unconfirmed SD reads expose Retry SD check rather than assuming a journal is missing. Pending RAM recovery remains available even if the media must be remounted. The probe does not acquire GPS or change recorder/Task Manager state.
 
@@ -405,7 +405,7 @@ stops this attempt; a partially transmitted frame is never replayed.
 The position hint gets independent UART admission retries. Each ACK wait
 is at most two seconds and the entire startup attempt is capped at 15s;
 fix acquisition continues in parallel. GPS Off/session end cancels the
-transaction. The current time and position eligibility policies are in OFA-A–C below;
+transaction. The current time and position eligibility policies are in OFA-Aï¿½C below;
 manual time is not sent and saved position requires opted-in history. GPS Details separates receiver
 TTFF and time to first navigation-ready fix (one-second sampling).
 
@@ -589,7 +589,7 @@ personal coordinates. A checksum detects corruption, not malicious forgery;
 provider origin and SD contents must be trusted.
 
 Injection requires the existing AGA-B accepted UTC assistance and trusted
-GPS/NTP RTC time (see OFA-A–C below). Only receiver-supported, matching UTC-day frames
+GPS/NTP RTC time (see OFA-Aï¿½C below). Only receiver-supported, matching UTC-day frames
 are sent, once per satellite, one outstanding ACK at a time. Stop on missing or
 negative ACK, fix, GPS release, power saving, lock or 60-second session window.
 A successful automatic refresh retries no sooner than six hours; failures
@@ -766,7 +766,7 @@ location > Car > Cancel/Back, waypoint group/session/name > Back, Save Place
 including lock/wake and saved profile changes. Confirm unsaved drafts are
 discarded and successful actions still return to the viewport.
 
-### OFA-A–C: offline first-fix foundation
+### OFA-Aï¿½C: offline first-fix foundation
 
 GPS/NTP clock updates establish an eight-byte UTC/source anchor in internal
 NVS after verifying the PCF85063 RTC readback. GPS assistance and daily
@@ -993,7 +993,7 @@ migration and cleanup contract.
 
 ### TRP-A-G: compact recording and bounded track display
 
-New Track Logger sessions use a canonical, little-endian CTRK1 recording
+TRP-A-G originally introduced a canonical, little-endian CTRK1 recording (new sessions now use CTRK2; see PLY-I/M below)
 in `/maps/mapsdata/Tracks` with extension `.trk`. A 24-byte checksummed
 header records the session UTC, filename suffix and selected interval.
 Each point uses 16 bytes: signed E7 latitude/longitude, UTC seconds (zero
@@ -1007,7 +1007,7 @@ the 256-point pending RAM buffer is not discarded on admission failure.
 The hidden `.recording.trk` is already the native format. A checkpoint
 acknowledges only a verified complete block. Stop validates the journal
 and publishes by same-directory rename rather than constructing XML.
-The recorder rotates at 65,536 points per file (not 8,000). Explicit
+The recorder rotates at 65,536 wire entries per file (not 8,000). Explicit
 Recover validates confirmed prefix and ambiguous batch identity; a torn
 tail can be copied to a verified recovery file before publication.
 Complete corrupted blocks are rejected, not silently dropped. Legacy
@@ -1015,7 +1015,7 @@ Complete corrupted blocks are rejected, not silently dropped. Legacy
 files remain readable without conversion. New tracks are not encrypted
 by this format; CRC is for integrity, not authentication.
 
-Track History and Map Collections accept both recorded GPX and CTRK1.
+Track History and Map Collections accept recorded GPX and both CTRK1 and CTRK2.
 History offers **Export GPX** for one selected native track, streaming
 verified points to `/GPS/TrackExports` without changing the original.
 Existing exports are not overwritten.
@@ -1051,3 +1051,205 @@ Saved native tracks stream validated blocks into the existing route overview and
 Saved waypoints and car history embed the same 16-byte point in the existing source-specific display record (rather than duplicating the coordinates). The existing 512-point caps remain; live waypoint records retain priority and are not thinned. Discrete saved records share a bounded ordered stream within each layer; group/file endpoints receive higher importance, and small selections stay complete. Waypoints examine up to 128 group candidates within the selected scope; car history uses the existing bounded monthly-file traversal. Limits, failed reads and sampling are reported. Map-only car-history requests sample the full admitted selection rather than truncating to the newest page; standalone history pagination, editing, restore/navigation details, Vault grants and source files are unchanged. Source IDs are per-recorded-track and per discrete layer stream; original names and car file/entry IDs stay with retained records. All samples are actual saved locations, and no sampled geometry is used for route guidance or GPX export. Playback remains unimplemented until PLY-E/F.
 
 Validation: compare small and multi-day track memory and viewport quality before/after, confirm saved layer switches and existing guidance behave the same, test grouped/car history over the display cap and verify raw data remains intact. Sampled display may omit fine geometry, particularly at street zoom; check on hardware before tuning the point budget. Metadata scanning and direction scoring add one-time loader work, not work at every frame. No hardware performance measurements yet.
+
+### PLY-E/F - Chronological reference playback
+
+Maps offers **Play** when its enabled saved layers contain at least one
+valid, dated map sample and their loaders have settled. Existing temporary
+Track Logger and Waypoints history selections use the same entry point;
+ordinary imported routes, live tracks, live waypoints, the current car
+location and undated saved data are excluded. Temporary Car Finder history
+selection is integrated in PLY-G/H below.
+
+Playback borrows the existing map-sampled track, saved waypoint and car
+history buffers. It allocates a single PSRAM timeline (at most 8 KiB with timing scratch,
+including 512 four-byte references and up to 66 source spans). The
+second-level direction-aware sampler uses effective selected-file travel time and
+available dated sample count to choose its budget; the original
+400-point target and 512-point hard cap still apply. Discrete saved events
+retain priority; up to half the budget is reserved for track samples if
+events would otherwise exhaust it. See the duration policy below.
+The sampled references are sorted once by UTC, with source/ordinal order
+as a stable tie breaker. No copied geometry, interpolated positions,
+recording modifications, SD parsing or new worker are required.
+
+The initial overview fits the eligible dated map samples using the
+existing map zoom levels; the underlying saved geometry is dimmed and
+the single moving marker uses its source-layer color and a white ring.
+The panel shows UTC, source type and sample progress. Pause/Resume, speed
+(0.5x/1x/2x), Stop and Replay controls use the existing Maps UI timer,
+without a separate playback timer. Each tick advances at most one actual
+reference; gaps within the same file consume proportional time, while
+manual pauses and inter-file gaps are compressed (PLY-I/M). Tile loading occurs only through normal viewport behavior, not
+as a consequence of every playback step. Pan/zoom remain available;
+GPS following is suspended by the manual overview (GPS ownership and
+recording are unchanged). Stop/Back releases the timeline and keeps the
+overview visible. On completion the reference allocation is released
+immediately; only the final marker and progress remain until Stop/Back
+or Replay. Source/selection revision, media generation, Vault epoch,
+tool policy, recovery, screen lock/off and unload invalidate playback.
+Normal saved geometry returns at completion; the normal map controls return on Stop or Back. The
+reference list does not outlive its map snapshot.
+
+Validation: pure timeline tests cover UTC ordering, stable ties,
+undated exclusion, endpoint/turn retention, mixed-source quotas, bounded
+storage, unchanged source points, and pause/speed/finish including
+millisecond wraparound. The map UI regression exercises temporary
+selected track playback, speed/pause/resume, Stop/Back, unchanged scene
+revision during playback, and cancellation when a waypoint selection
+snapshot changes. Actual device display performance, tap comfort and
+PSRAM usage need hardware validation.
+### PLY-G/H - Car Finder entry point and playback lifecycle
+
+Car Finder retains the existing entry-by-entry history, restore, navigation
+and deletion actions. History > **Select files for map** opens a separate
+temporary selection of canonical monthly history shards (up to eight,
+matching the Track Logger and Waypoint selectors). The newest bounded
+24-file page is listed through the existing storage worker, with
+cooperative cancellation, fixed View/Back and page controls, and scrollable
+large file rows. Subsequent pages retain the selection. Pending/cancelled
+results never touch LVGL from the storage worker; closing the picker
+invalidates and releases its page/selection. No file or collection setting
+is changed by the selector.
+
+A selected-file map contains only those car-history locations, independent
+of the persistent Car Location History layer toggle or per-file display
+rules. It still uses the existing secure car-history reader and Vault
+permissions; an unavailable, missing or unauthenticated selected file is
+reported as partial, not replaced with other records. A temporary shard
+selection allocates no more than 32 map records per selected file (256
+maximum for eight), versus the normal root-view cap of 512. The map fits
+the selected locations, reports file/location counts and offers the same
+Play controls for dated samples. The playback allocation remains bounded
+at 8 KiB and borrows the same published samples without another SD read.
+The temporary view is protected by the existing sensitive car-history
+screen policy even when the persistent layer is off.
+
+Back first stops playback; Back again restores the selected filenames in
+Car Finder's picker. Back from the picker returns to ordinary history.
+SD generation, Vault epoch, tool enablement, recovery and map-source
+revision checks guard both the map and the playback timeline; the
+file-list worker also rejects stale tokens, media, Vault and selection
+source revisions. No change to the active parking coordinate, GPS
+logging, persisted file format or general Maps settings.
+
+Simulator coverage includes multi-file/page selection, a deliberately
+disabled persistent car layer and file rule, unchanged collection and
+file settings after a round trip, denied encrypted reads, invalid
+paths, missing selected files, late picker completion after leaving,
+tool disablement, mixed saved track/waypoint/car playback through
+completion, Replay and SD removal. Hardware validation is still required.
+
+
+### Dynamic playback duration (separate from speed)
+
+The normal-speed overview duration is determined from the retained
+second-level reference count, not the original travel time or a real-time
+playback multiplier. One reference takes 2 seconds; the target grows
+linearly to 30 seconds at 400 references and stays capped at 30 seconds
+through the 512-reference hard limit. A dense short trip must not inherit
+a lengthy animation simply because the recorder sampled frequently, so
+the timeline also applies an effective-trip-time-based reference budget, interpolated
+between these points:
+
+| Effective track time | Reference budget | 1x duration at budget |
+|---|---:|---:|
+| 5 minutes | 32 | 4.2 s |
+| 30 minutes | 64 | 6.4 s |
+| 1 hour | 96 | 8.7 s |
+| 2 hours | 144 | 12.0 s |
+| 4 hours | 224 | 17.6 s |
+| 10 hours | 400 | 30 s |
+| 24 hours or longer | 512 hard limit / 400 target | 30 s |
+
+Sparse or more heavily thinned selections finish sooner. Per-source
+endpoint quotas can raise the span-based budget within the existing hard
+limits when many sources are combined. Undated locations remain excluded
+from playback. If only discrete events or zero-duration tracks are selected,
+use the point-count budget rather than elapsed UTC span. The original 0.5x/1x/2x controls multiply animation speed
+independently (nominal half, original or double speed, not recorded
+travel speed). For example, a 30-second normal overview targets 60 or
+15 seconds at 0.5x or 2x. Pause and severe UI stalls may extend elapsed
+wall time. The clock distributes millisecond rounding across all samples,
+anchors normal deadlines to the scheduled cadence, and shows at most
+one new marker per tick without catch-up bursts after a stall. The
+existing map timer polls more closely only during dense/fast playback;
+there is no new timer, worker, allocation or SD read.
+
+Simulator coverage checks a 361-point half-hour trip, sparse/400/512-point
+duration limits at each animation speed with 20 ms scheduler granularity,
+rollover, pause/resume, speed changes and long UI stalls.
+
+
+### PLY-I/M - Time-proportional playback and manual pause metadata
+
+**Storage.** New native recordings use the 24-byte CTRK2 header, with the
+same point layout, 32-byte CRC-protected block headers and maximum 64
+wire entries per block. The reader accepts CTRK1, CTRK2 and existing
+recorded GPX; old firmware cannot open CTRK2 (even without pause entries).
+No existing files are rewritten. An actual completed manual pause adds
+one typed 16-byte entry: impossible latitude `0x80000000`, start UTC,
+resume UTC and `PUS1` type tag. The block CRC, sequence, length and
+acknowledged-prefix digest include these entries. Block spatial bounds,
+point counts, live geometry, distance, exported GPX points and track
+sampling exclude them. The 65,536-entry rotation bound includes metadata;
+ordinary GPS points remain exactly 16 bytes. GPX export retains ordinary
+segment boundaries, not CALLISTO-specific manual-pause interval metadata.
+
+Pause metadata is enqueued only on a completed pause/resume with reliable
+UTC (same timestamp source as recording where available, sanity-checked
+against monotonic duration). When the clock is unknown or changed, do not
+invent the interval. A stop while paused requires no event beyond the
+last recorded observation. A rare completed pause requests an ordinary
+asynchronous checkpoint; no synchronous SD write or new timer. Eight
+extra PSRAM queue slots reserve space for pause entries, with the existing
+terminal point reserve preserved. If even that reserve fills because of
+SD failure, resume waits for queue space instead of silently losing a
+known pause. Recovery retains verified entries and refuses a corrupt
+complete block, preserving the existing ambiguous-write contract and
+old disk-only recovery. Metadata-only parts contain no usable coordinates
+and are discarded instead of publishing empty tracks.
+
+**Map Sampling.** The existing loader records each file's actual dated
+first/last UTC and known manual-pause intervals during its normal read,
+before geometry thinning. Multiple recorded GPX tracks in one file share
+that file's UTC span. Pause ranges are clipped and merged; allocate a
+small PSRAM list only for v2 files containing metadata, up to 64 intervals
+(512 bytes per file, grown in small steps). Allocation failure or overflow
+keeps valid geometry and already known intervals, and displays **Timing
+limited** rather than inventing or silently assuming full coverage.
+Legacy files cannot distinguish GPS interruption from historical manual
+pause, so their gaps are included. Long ORIGINAL timestamp gaps prioritize
+the actual preceding/following coordinates in the first sampler; the
+second sampler inherits those scores without inferring stops from sampling.
+
+**Playback.** Merge dated points globally in chronological order. Build a
+union of active per-file intervals (first to last timestamp minus known
+manual pauses). Overlap contributes once: a pause in one file is not
+removed when a different selected file covers that same time. GPS loss,
+traffic, parked periods and other gaps within a file remain elapsed time.
+Between files, time outside all selected tracks is compressed to a brief
+200 ms requested transition at normal speed; timestamped waypoints and
+car events are inserted chronologically, including outside travel spans.
+When no active track time exists, use uniform point-count-based playback.
+Scale intervals proportionally to active UTC coverage and keep the global
+2–30 second target at 1x. A 40 ms minimum normal marker interval protects
+UI cadence at 2x; transition extras are collectively capped at one fifth
+of the duration, so the exact requested ratio may be adjusted for dense
+selections and many transitions. Weighted minimum allocation distributes
+millisecond rounding within the total target. The final marker remains
+visible. User pauses and serious UI stalls can extend wall-clock duration.
+
+One optional bounded timeline allocation (<=8 KiB including four-byte
+references, interval scratch and per-source cursors) borrows the sampled
+geometry and pause metadata; no second track copy, additional storage
+read, background worker or timer. The same snapshot/session/media/policy
+invalidation rules apply. Release all timeline memory after completion or
+stop and all per-file metadata with the overlay snapshot.
+
+Validation includes v1/v2 CRC and journal recovery, actual pause/resume
+metadata with ambiguous acknowledgement, torn v2 tails, native map load
+and GPX export, seven separate daily trips, overlap and clipping, long
+within-file gaps, 300 reference-model comparisons, speed and duration
+limits, and map/UI/storage regression tests. Physical watch validation
+remains required.

@@ -32,12 +32,12 @@ Result gpx(const char* source,bool (*keep_going)(void*),void* context){
     if((!SD.exists("/GPS")&&!SD.mkdir("/GPS"))||(!SD.exists(folder)&&!SD.mkdir(folder)))return Result::Unavailable;
     if(SD.exists(temporary)&&!SD.remove(temporary))return Result::Unavailable;
     auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));if(!block)return Result::Unavailable;
-    auto out=SD.open(temporary,FILE_WRITE);Result result=Result::Saved;unsigned count=0;
+    auto out=SD.open(temporary,FILE_WRITE);Result result=Result::Saved;unsigned count=0,entries=0;
     bool ok=out&&write(out,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"")&&write(out,data_format::track_creator)&&write(out,"\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>CALLISTO recorded track</name>\n");
     while(ok){
         if(!current()){result=Result::Cancelled;ok=false;break;}
-        auto r=track_format::read_block(in,*block,count);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?Result::Unavailable:Result::Invalid;ok=false;break;}
-        for(unsigned i=0;ok&&i<block->count();++i){auto& p=block->records[i];
+        auto r=track_format::read_block(in,*block,entries,header.version);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?Result::Unavailable:Result::Invalid;ok=false;break;}
+        for(unsigned i=0;ok&&i<block->count();++i){auto& p=block->records[i];++entries;if(p.pause())continue;
             if(!count||p.split()){if(count)ok=write(out,"</trkseg>\n");ok=ok&&write(out,"<trkseg>\n");}
             char point[128];snprintf(point,sizeof(point),"<trkpt lat=\"%.7f\" lon=\"%.7f\">",p.lat()/1e7,p.lon()/1e7);ok=ok&&write(out,point);
             if(p.altitude_valid()){snprintf(point,sizeof(point),"<ele>%.2f</ele>",p.altitude_cm()/100.);ok=ok&&write(out,point);}

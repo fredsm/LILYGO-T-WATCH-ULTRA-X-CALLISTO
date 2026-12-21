@@ -50,8 +50,7 @@ unsigned saved_points(){
     for(const auto& entry:sim_sd_files)if(track_format::native_name(entry.first.c_str())&&entry.first!=journal){
         auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block b;
         CHECK(track_format::read_header(file,h));unsigned count=0;
-        for(;;){auto rc=track_format::read_block(file,b,count);if(rc==track_format::Read::End)break;CHECK(rc==track_format::Read::Ready);count+=b.count();}
-        n+=count;
+        for(;;){auto rc=track_format::read_block(file,b,count,h.version);if(rc==track_format::Read::End)break;CHECK(rc==track_format::Read::Ready);for(unsigned i=0;i<b.count();++i)n+=!b.records[i].pause();count+=b.count();}
     }
     return n;
 }
@@ -177,11 +176,27 @@ int main(){
         if(!track_format::native_name(entry.first.c_str()))continue;
         auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block block;
         CHECK(track_format::read_header(file,h));
-        if(track_format::read_block(file,block,0)!=track_format::Read::Ready||block.records[0].utc()!=1900000000)continue;
+        if(track_format::read_block(file,block,0,h.version)!=track_format::Read::Ready||block.records[0].utc()!=1900000000)continue;
         CHECK(block.count()==2&&block.records[0].lat()==stop_origin.lat_e7&&block.records[1].lat()==last_lat&&block.records[1].utc()==last_utc&&block.records[1].external()&&!block.records[1].split());
         checked_terminal=true;
     }
     CHECK(checked_terminal);
+    // Actual external UTC advances with the simulated clock. A pause entry
+    // belongs to the same verified journal batch but never counts as a GPS
+    // observation. Recover a fully written, ambiguously acknowledged batch.
+    fix.utc=1900001000;start(5);track_logger_pause();
+    fix.utc+=600;tick(600000,true,0);if(job.data){finish_job();track_logger_tick();}track_logger_pause();CHECK(!track_logger_status().paused);
+    fix.utc+=5;tick(5000,true,0);CHECK(track_logger_status().points==2&&job.data);
+    finish_job(false,true);tick(100,true,0);CHECK(track_logger_status().recovery_required&&track_logger_status().unsaved_points==1);
+    track_logger_recover();drain();total_saved+=2;CHECK(saved_points()==total_saved);
+    unsigned pauses=0;for(const auto& entry:sim_sd_files){if(!track_format::native_name(entry.first.c_str()))continue;
+        auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block block;
+        CHECK(track_format::read_header(file,h));unsigned seq=0;
+        while(track_format::read_block(file,block,seq,h.version)==track_format::Read::Ready){
+            for(unsigned i=0;i<block.count();++i)if(block.records[i].pause()&&block.records[i].pause_start()==1900001000){CHECK(h.version==track_format::pause_version&&block.records[i].pause_end()==1900001600);++pauses;}
+            seq+=block.count();
+        }
+    }CHECK(pauses==1);
     // Expired external data must not become a fake endpoint.
     fix.utc+=100;start(5);fix.utc+=5;tick(5000,true,0);tick(6000,false,0);
     CHECK(track_logger_status().points==1);
@@ -280,6 +295,19 @@ int main(){
     CHECK(track_format::prepare(b,2,records,2)&&f.write(b.header,track_format::block_header_bytes)==track_format::block_header_bytes);f.close();
     CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Required&&!track_logger_status().recovery_required);
     track_logger_recover();drain();CHECK(!SD.exists(journal)&&saved_points()==total_saved+2&&track_logger_probe_recovery()==TrackRecoveryCheck::Clear);
+    // Version 2 disk-only recovery keeps CRC-protected metadata in a
+    // durable prefix, ignores a torn next entry and preserves real points.
+    f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,996,5,track_format::pause_version}));
+    track_format::Record mixed[]={records[0],track_format::make_pause(1700000001,1700000004),records[1]};
+    CHECK(track_format::prepare(b,0,mixed,3,track_format::pause_version)&&track_format::write_block(f,b));
+    CHECK(track_format::prepare(b,3,mixed,3,track_format::pause_version)&&f.write(b.header,track_format::block_header_bytes)==track_format::block_header_bytes);f.close();
+    track_logger_recover();drain();CHECK(!SD.exists(journal)&&saved_points()==total_saved+4);total_saved+=2;
+    auto verified=SD.open("/maps/mapsdata/Tracks/Track-undated-996.trk",FILE_READ);track_format::Header vh;
+    CHECK(track_format::read_header(verified,vh)&&vh.version==2&&track_format::read_block(verified,b,0,vh.version)==track_format::Read::Ready&&b.count()==3&&b.records[1].valid_pause());
+    CHECK(track_format::read_block(verified,b,3,vh.version)==track_format::Read::End);verified.close();
+    // No plausible coordinate can be manufactured from an invalid event.
+    auto invalid=track_format::make_pause(1700000010,1700000000);CHECK(!invalid.valid_pause()&&!track_format::prepare(b,0,&invalid,1,track_format::pause_version));
+    CHECK(!track_format::prepare(b,0,mixed,3,track_format::legacy_version));
     // Legacy journal survives the firmware upgrade.
     const char* legacy="/maps/mapsdata/Tracks/.recording";f=SD.open(legacy,FILE_WRITE);
     const char* legacy_data="TRK1,0,998\n1,35.0,-80.0,1,12.3,1700000000,0\n";

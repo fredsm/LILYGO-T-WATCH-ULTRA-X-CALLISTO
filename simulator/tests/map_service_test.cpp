@@ -25,5 +25,12 @@ int main(){
     CHECK(set_collection(history,"/maps/mapsdata/Tracks",true)&&!valid_history_selection(MapCaller::TrackLogger,history));
     clear_collections(history);CHECK(set_collection(history,"/maps/mapsdata/Waypoints/Hike.csv",true));
     CHECK(valid_history_selection(MapCaller::Waypoints,history)&&!valid_history_selection(MapCaller::GpsTools,history));
+    clear_collections(history);CHECK(!valid_history_selection(MapCaller::CarFinder,history));
+    CHECK(set_collection(history,"/maps/mapsdata/car_location_history/2024-01-0000.csv",true));
+    CHECK(valid_history_selection(MapCaller::CarFinder,history)&&!valid_history_selection(MapCaller::TrackLogger,history)&&!valid_history_selection(MapCaller::Waypoints,history));
+    CHECK(set_collection(history,"/maps/mapsdata/car_location_history/undated-0001.csv",true)&&valid_history_selection(MapCaller::CarFinder,history));
+    CHECK(set_collection(history,"/maps/mapsdata/car_location_history",true)&&!valid_history_selection(MapCaller::CarFinder,history));
+    clear_collections(history);CHECK(set_collection(history,"/maps/mapsdata/car_location_history/2024-13-0000.csv",true)&&!valid_history_selection(MapCaller::CarFinder,history));
+    clear_collections(history);CHECK(set_collection(history,"/maps/mapsdata/car_location_history/nested/2024-01-0000.csv",true)&&!valid_history_selection(MapCaller::CarFinder,history));
     return 0;
 }

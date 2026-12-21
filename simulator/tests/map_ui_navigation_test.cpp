@@ -22,6 +22,8 @@
 #include "../../src/map_overlay_loader.h"
 #include "../../src/map_saved_places_screen.h"
 #include "../../src/car_history.h"
+#include "../../src/car_screen.h"
+#include "../../src/tool_policy.h"
 #include "Preferences.h"
 #include "../../src/flash_preferences.h"
 #include "SD.h"
@@ -38,6 +40,12 @@ static lv_obj_t* label(lv_obj_t* o,const char* t){
     // (in particular the guidance Cancel and the modal footer Cancel).
     for(unsigned i=lv_obj_get_child_count(o);i>0;--i)if(auto* r=label(lv_obj_get_child(o,i-1),t))return r;
     return nullptr;
+}
+static bool label_prefix(lv_obj_t* o,const char* prefix){
+    if(lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return false;
+    if(lv_obj_check_type(o,&lv_label_class)&&!std::strncmp(lv_label_get_text(o),prefix,std::strlen(prefix)))return true;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(label_prefix(lv_obj_get_child(o,i),prefix))return true;
+    return false;
 }
 static lv_obj_t* find_dropdown(lv_obj_t* o){
     if(lv_obj_check_type(o,&lv_dropdown_class))return o;
@@ -283,14 +291,31 @@ int main(){
     sim::show_home();pump();CHECK(!map_screen_is_active()&&storage_stats().local_users==0);
     // Track history selection is temporary even when the persistent collection
     // includes the whole Tracks root.
-    for(const char* name:{"HistoryA.gpx","HistoryB.gpx","HistoryC.gpx"}){char path[160];snprintf(path,sizeof(path),"%s/%s",maps::track_data_root,name);auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>");f.close();}
+    for(const char* name:{"HistoryA.gpx","HistoryB.gpx","HistoryC.gpx"}){char path[160];snprintf(path,sizeof(path),"%s/%s",maps::track_data_root,name);auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("<gpx creator='CALLISTO Track Logger v1'><trk><trkseg>");for(unsigned i=0;i<12;++i){char row[160];snprintf(row,sizeof(row),"<trkpt lat='%.6f' lon='-80'><time>2026-12-20T12:00:%02uZ</time></trkpt>",35.+i*.0001,i);f.print(row);}f.print("</trkseg></trk></gpx>");f.close();}
     map_screen_show_gps();pump();
     CHECK(maps::overlay_scene()&&maps::overlay_scene()->files>=3);
+    // Normal collection playback includes the enabled saved layers; a
+    // screen-off must release the active playback without leaving Maps.
+    CHECK(click("Play")&&label(lv_screen_active(),"Stop"));
+    screenoff();pump();CHECK(power_screen_off());screenon();pump();
+    CHECK(map_screen_is_active()&&!label(lv_screen_active(),"Stop"));
     CHECK(menu()&&click("Layers")&&!label(lv_screen_active(),"Overlays")&&!label(lv_screen_active(),"HistoryA.gpx"));
     CHECK(click("Apply layers"));sim::show_home();pump();
     gps_track_show();pump();CHECK(click("History")&&label(lv_screen_active(),"TRACK HISTORY"));
     CHECK(click("HistoryA.gpx")&&click("HistoryB.gpx")&&click("View on map"));pump();
     CHECK(map_screen_is_active()&&maps::overlay_scene()&&maps::overlay_scene()->temporary&&maps::overlay_scene()->files==2);
+    // Playback uses the already-published temporary scene. Pause/resume and
+    // speed changes must not reload it or change the persistent collection.
+    const auto playback_scene=maps::overlay_scene_revision();const auto playback_writes=storage_stats().write_calls;
+    CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&label(lv_screen_active(),"Stop"));
+    CHECK(click("Pause")&&label(lv_screen_active(),"Resume"));
+    CHECK(click("1x")&&label(lv_screen_active(),"2x"));
+    // A short overview can complete in the 1.2s pump at 2x. Check the
+    // immediate state transition without depending on that old dwell time.
+    {auto* resume=label(lv_screen_active(),"Resume");CHECK(resume);lv_obj_send_event(lv_obj_get_parent(resume),LV_EVENT_CLICKED,nullptr);CHECK(label(lv_screen_active(),"Pause"));}
+    CHECK(maps::overlay_scene_revision()==playback_scene&&storage_stats().write_calls==playback_writes);
+    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"Play")&&!label(lv_screen_active(),"Stop"));
+    CHECK(click("Play")&&click("Stop")&&map_screen_is_active());
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"TRACK HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
     CHECK(gps_navigation_history_back());pump();CHECK(label(lv_screen_active(),"TRACK LOGGER"));
     CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root));
@@ -310,7 +335,68 @@ int main(){
         for(unsigned i=0;i<gps_waypoint_limit;++i){char row[80];std::snprintf(row,sizeof(row),"P%u,%.7f,-80,1700000000\n",i,35.0+group*.01+i*.00001);f.print(row);}f.close();CHECK(maps::set_collection(many,path,true));}
     CHECK(maps::maps_open_history(maps::MapCaller::Waypoints,many)==maps::MapServiceStatus::Ready);pump();
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Groups: 5 / 5 | 321 points (sampled/limited)"));
+    CHECK(click("Play")&&label(lv_screen_active(),"Pause"));
+    maps::notify_map_change(waypoint_group_root);pump();
+    CHECK(map_screen_is_active()&&!label(lv_screen_active(),"Stop"));
+    CHECK(label(lv_screen_active(),"Play"));
     CHECK(map_screen_gps_back());pump();CHECK(gps_navigation_history_back());sim::show_home();pump();
+    // Car Finder's explicit file picker is independent of the disabled
+    // persistent car-history layer and even a disabled per-file rule.
+    const char* car_names[]={"2024-01-0000.csv","2024-02-0000.csv","2024-03-0000.csv"};
+    for(unsigned file=0;file<3;++file){
+        char path[160];snprintf(path,sizeof(path),"%s/%s",maps::car_history_root,car_names[file]);auto f=SD.open(path,FILE_WRITE);CHECK(f);
+        f.print("#CALLISTO,CAR_HISTORY,1,7\n");for(unsigned i=0;i<6;++i){char row[100];snprintf(row,sizeof(row),"%u,%u,%.6f,-80,3.0,0,\n",i+1,1700000000u+file*1000+i*10,35.+file*.02+i*.001);f.print(row);}f.close();
+    }
+    // Older empty canonical shards force a second listing page without
+    // affecting the map sample counts.
+    for(unsigned i=0;i<24;++i){char path[160];snprintf(path,sizeof(path),"%s/2023-01-%04u.csv",maps::car_history_root,i);auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("#CALLISTO,CAR_HISTORY,1,1\n");f.close();}
+    char first_car_path[160];snprintf(first_car_path,sizeof(first_car_path),"%s/%s",maps::car_history_root,car_names[0]);
+    static maps::LayerRules car_rules;maps::Scope before_car;CHECK(maps::load_map_settings(before_car,car_rules));
+    auto disabled_rule=maps::layer_rule(car_rules,first_car_path);disabled_rule.enabled=false;
+    CHECK(maps::set_layer_rule(car_rules,disabled_rule)&&maps::save_map_settings(before_car,car_rules));
+    CHECK(maps::load_layer_rules(car_rules)&&!maps::layer_rule(car_rules,first_car_path).enabled);
+    car_screen_show();pump();CHECK(click("History")&&click("Select files for map"));
+    CHECK(label(lv_screen_active(),"CAR HISTORY FILES")&&label(lv_screen_active(),"0 / 8 selected  |  Page 1"));
+    CHECK(click("[ ] 2024-01-0000.csv")&&click("[ ] 2024-02-0000.csv"));
+    CHECK(click("Next")&&label(lv_screen_active(),"2 / 8 selected  |  Page 2"));
+    CHECK(click("[ ] 2023-01-0000.csv")&&label(lv_screen_active(),"3 / 8 selected  |  Page 2"));
+    CHECK(click("[x] 2023-01-0000.csv")&&click("Previous")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
+    CHECK(click("View on map")&&map_screen_is_active()&&map_screen_car_history_visible());
+    CHECK(label(lv_screen_active(),"Car files: 2 / 2 | 12 locations")&&car_history::view()&&car_history::view()->count==12&&!maps::overlay_scene());
+    for(unsigned i=0;i<car_history::view()->count;++i)CHECK(std::strcmp(car_history::view()->entries[i].file,car_names[2]));
+    const auto* car_samples=car_history::view()->entries;
+    CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&map_screen_car_history_visible());
+    CHECK(click("Pause")&&label(lv_screen_active(),"Resume")&&car_history::view()->entries==car_samples);
+    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"Play"));
+    CHECK(map_screen_gps_back());pump();CHECK(car_screen_history_visible()&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
+    CHECK(label(lv_screen_active(),"[x] 2024-01-0000.csv")&&label(lv_screen_active(),"[x] 2024-02-0000.csv")&&!car_history::view());
+    maps::Scope after_car;CHECK(maps::load_scope(after_car)&&!std::memcmp(&before_car,&after_car,sizeof(before_car)));
+    {Preferences p;CHECK(p.begin("maps-ui",true)&&!p.getBool("car-history",true));p.end();}
+    CHECK(maps::load_layer_rules(car_rules)&&!maps::layer_rule(car_rules,first_car_path).enabled);
+    // A late file-list result cannot re-open a picker after screen exit.
+    storage_sim_defer(true);CHECK(click("Refresh"));sim::show_home();pump();
+    while(storage_sim_pump()){}storage_sim_defer(false);pump();CHECK(!car_screen_history_visible()&&!car_history::view()&&storage_stats().local_users==0);
+    car_screen_show();pump();CHECK(click("History")&&click("Select files for map")&&label(lv_screen_active(),"0 / 8 selected  |  Page 1"));
+    CHECK(click("[ ] 2024-01-0000.csv")&&click("View on map")&&click("Play"));
+    CHECK(tool_policy_set("tool:gps/car",false));pump();
+    CHECK(!map_screen_is_active()&&!car_history::view()&&!label(lv_screen_active(),"Stop"));
+    CHECK(tool_policy_set("tool:gps/car",true));sim::show_home();pump();
+    // Normal Maps chronologically plays all three enabled saved layers,
+    // retaining the same snapshot through completion and replay.
+    map_screen_show_gps();pump();CHECK(menu()&&click("Layers")&&click("Car Location History")&&click("Apply layers"));
+    pump();CHECK(maps::overlay_scene()&&car_history::view()&&label(lv_screen_active(),"Play"));
+    const auto mixed_scene=maps::overlay_scene_revision();const auto* mixed_cars=car_history::view()->entries;
+    auto* play=label(lv_screen_active(),"Play");lv_obj_send_event(lv_obj_get_parent(play),LV_EVENT_CLICKED,nullptr);
+    bool seen_track=false,seen_waypoint=false,seen_car=false;
+    for(unsigned i=0;i<3000&&!label(lv_screen_active(),"Replay");++i){
+        seen_track|=label_prefix(lv_screen_active(),"Track | ");seen_waypoint|=label_prefix(lv_screen_active(),"Waypoint | ");seen_car|=label_prefix(lv_screen_active(),"Car history | ");
+        lv_tick_inc(20);sim::tick();lv_timer_handler();
+    }
+    CHECK(seen_track&&seen_waypoint&&seen_car&&label(lv_screen_active(),"Replay"));
+    CHECK(maps::overlay_scene_revision()==mixed_scene&&car_history::view()&&car_history::view()->entries==mixed_cars);
+    CHECK(click("Replay")&&label(lv_screen_active(),"Stop"));
+    storage_media_removed();pump();CHECK(!label(lv_screen_active(),"Stop")&&!car_history::view());
+    storage_media_inserted();pump();sim::show_home();pump();CHECK(storage_stats().local_users==0);
     saved_places_show();pump();CHECK(label(lv_screen_active(),"SAVED PLACES"));
     {auto* back=label(lv_screen_active(),"Back");auto* refresh=label(lv_screen_active(),"Refresh");CHECK(back&&refresh&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_screen_active()&&lv_obj_get_parent(lv_obj_get_parent(refresh))==lv_screen_active());}
     CHECK(click("Refresh")&&label(lv_screen_active(),"SAVED PLACES"));sim::show_home();pump();

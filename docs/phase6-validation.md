@@ -146,3 +146,70 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
   Recover a torn block, reject a corrupted whole block, and compare the
   explicit GPX export with the original point count, time and coordinates.
   Verify export cancellation and duplicate name protection.
+
+### PLY-E/F: playback on the physical watch
+
+- Enable saved track, saved waypoint and car-history layers for selected
+  collections. Confirm Play is visible only when a dated saved sample
+  is loaded (undated legacy records remain visible normally).
+- Play a short journey and a multi-day selection; compare the marker
+  sequence, turns, waypoint/car events and UTC ordering with the originals.
+  Pause, change speed, resume, finish, replay and stop. Confirm one moving
+  marker, readable time/progress and usable touch targets.
+- Pan/zoom during playback. The overview should remain responsive; normal
+  tile reads are allowed during intentional viewport changes, but playback
+  itself must not reopen the saved files. Check PSRAM before, during and
+  after Stop/finish, and compare UI responsiveness with normal Maps.
+- Repeat from temporary Track Logger and Waypoints history selections.
+  Back first stops playback, then returns to the originating history.
+- While playing, power off/lock, remove/change SD, change the Vault session
+  or disable the relevant tool. Playback must stop without stale markers
+  or references. Confirm that an independent live recording continues.
+
+### PLY-G/H: Car Finder selection and final playback validation
+
+- Open Car Finder > History > Select files for map. Select files across
+  pages; Back and View on map must remain reachable while scrolling.
+  Confirm that selecting/deselecting or returning from Maps does not change
+  current car location, history files, permanent map collections or layers.
+- With the persistent car-history layer and an individual car file disabled,
+  explicitly select that file. Only the selected files should appear in
+  the temporary map. Confirm encrypted files still require Vault access;
+  missing/denied files report partial results and undated-only views do
+  not offer Play.
+- Play, pause, finish, replay, Stop, and use physical Back twice to restore
+  the chosen file set. Repeat with multiple dated and undated files.
+- Try leaving/locking the watch during a pending file listing. Eject or
+  remount SD, change Vault session or disable Car Finder while viewing or
+  playing; old file-list and map results must not be published afterward.
+- Repeat playback with all three saved layers from normal Map Collections,
+  including competing multi-day tracks and many discrete events. Verify
+  UTC ordering, direction changes, screen redraw comfort, no additional
+  playback data reads, and PSRAM recovery after completion and repeated
+  entry/exit. Compare with live logger left running.
+
+
+### PLY-I/M: proportional playback and completed-pause metadata
+
+- Open old CTRK1 and recorded GPX tracks without modification. Save a new
+  CTRK2 trip with manual pause/resume and export GPX; count only actual
+  positions. Confirm ordinary record size and stationary filtering remain
+  unchanged. An old firmware downgrade cannot read CTRK2 tracks.
+- Record a trip with an extended stationary period, a manual pause, and a
+  GPS reception outage. On playback the known manual pause should consume
+  only minimum marker cadence, while the other within-file gaps consume
+  proportional time. Confirm explicitly split paths remain disconnected.
+- Load several daily trip files separated by overnight gaps. Confirm brief
+  end transitions, no overnight waits, chronological timestamped waypoints
+  and parking events, and global 2–30 s target at 1x. Try overlapping files
+  including one paused file; time covered by the other file still counts.
+- Test unknown UTC, a clock correction during pause, a stop while paused,
+  heavy SD queue pressure and interrupted checkpoint around resume. Confirm
+  no fabricated pause duration or location and that Recover does not
+  duplicate or discard acknowledged points or verified metadata.
+- Test a heavily thinned track and many data sources at each speed; confirm
+  the actual pre-gap location is favored when quota permits, touch remains
+  responsive, the final marker remains visible, and memory is released on
+  stop, completion, map exit, SD eject, Vault/session or policy change.
+  Confirm no new SD reads when playback advances. Record duration and
+  PSRAM/stack headroom on physical watch; simulator is not a hardware test.
