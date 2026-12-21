@@ -5,6 +5,7 @@
 #include "tool_policy.h"
 #include "map_scope.h"
 #include "data_format.h"
+#include "track_format.h"
 #include <initializer_list>
 #include <SD.h>
 #include <atomic>
@@ -28,22 +29,28 @@ unsigned next(const Group& g,bool letters){unsigned n=letters?g.next_letter:g.ne
 Result parse(std::string& data,Group& g){
     if(data_format::identify(data.data(),data.size())!=data_format::Type::Waypoints)return Result::Invalid;
     size_t pos=0;bool header=false;
+    const bool dated=data_format::starts(data.data(),data.data()+data.size(),data_format::waypoint_header_v2);
     while(pos<data.size()){
         size_t end=data.find('\n',pos);if(end==std::string::npos)return Result::Invalid;
         size_t len=end-pos;if(!len||len>=100||std::memchr(data.data()+pos,0,len))return Result::Invalid;
         char line[100];memcpy(line,data.data()+pos,len);line[len]=0;pos=end+1;
-        if(!header){uint32_t mode=0,n=0,a=0;const char* fields=line+sizeof(data_format::waypoint_header)-1;
+        if(!header){uint32_t mode=0,n=0,a=0;const char* fields=line+(dated?sizeof(data_format::waypoint_header_v2):sizeof(data_format::waypoint_header))-1;
             if(!data_format::uint_field(fields,mode,',')||!data_format::uint_field(fields,n,',')||!data_format::uint_field(fields,a,0)||mode>1||!n||!a||n>1000000||a>1000000)return Result::Invalid;
             g.letters=mode;g.next_number=n;g.next_letter=a;header=true;continue;}
-        GpsWaypoint p;char extra;if(sscanf(line,"%24[^,],%lf,%lf%c",p.name,&p.lat,&p.lon,&extra)!=3||!valid_point(p.name,p.lat,p.lon))return Result::Invalid;
+        GpsWaypoint p;
+        if(dated){auto* comma=strrchr(line,',');if(!comma)return Result::Invalid;const char* field=comma+1;
+            if(!data_format::uint_field(field,p.utc,0)||!track_format::time_valid(p.utc))return Result::Invalid;*comma=0;}
+        char extra;if(sscanf(line,"%24[^,],%lf,%lf%c",p.name,&p.lat,&p.lon,&extra)!=3||!valid_point(p.name,p.lat,p.lon))return Result::Invalid;
         if(g.count==gps_waypoint_limit)return Result::Limit;for(unsigned i=0;i<g.count;++i)if(same(g.points[i].name,p.name))return Result::Invalid;g.points[g.count++]=p;
     }return header?Result::Ok:Result::Invalid;
 }
 Result save(const char* name,const Group& g){
     char file[128];if(!path(name,file,sizeof(file)))return Result::Invalid;
     {StorageAccess access;if(!access||!make_dir())return Result::Io;}
-    std::string data;data.reserve(g.count*51+64);char line[100];snprintf(line,sizeof(line),"%s%u,%u,%u\n",data_format::waypoint_header,unsigned(g.letters),g.next_number,g.next_letter);data=line;
-    for(unsigned i=0;i<g.count;++i){const auto& p=g.points[i];int n=snprintf(line,sizeof(line),"%s,%.7f,%.7f\n",p.name,p.lat,p.lon);if(n<0||size_t(n)>=sizeof(line)){wipe(data);return Result::Invalid;}data.append(line,n);}
+    // 128 maximum-size rows plus the header still fit the existing 8192-byte
+    // secure-storage limit. Legacy locations keep UTC=0 on an actual save.
+    std::string data;data.reserve(g.count*61+64);char line[100];snprintf(line,sizeof(line),"%s%u,%u,%u\n",data_format::waypoint_header_v2,unsigned(g.letters),g.next_number,g.next_letter);data=line;
+    for(unsigned i=0;i<g.count;++i){const auto& p=g.points[i];int n=snprintf(line,sizeof(line),"%s,%.7f,%.7f,%u\n",p.name,p.lat,p.lon,unsigned(p.utc));if(n<0||size_t(n)>=sizeof(line)){wipe(data);return Result::Invalid;}data.append(line,n);}
     auto rc=secure_storage::write_waypoint_group(file,data.data(),data.size());
     if(rc==Result::Ok)++rev;wipe(data);
     return rc;
@@ -84,7 +91,7 @@ Result create(const char* name){
     auto rc=save(name,*g);release(g);return rc;
 }
 void suggest(const Group& g,bool letters,char (&out)[25]){format(next(g,letters),letters,out);}
-Result add(const char* group,const char* name,double lat,double lon,bool letters){if(!valid_point(name,lat,lon))return Result::Invalid;auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);if(rc==Result::Ok){if(g->count>=gps_waypoint_limit)rc=Result::Limit;else{for(unsigned i=0;i<g->count;++i)if(same(g->points[i].name,name)){rc=Result::Exists;break;}if(rc==Result::Ok){char generated[25];suggest(*g,letters,generated);if(same(name,generated)){auto n=next(*g,letters)+1;if(letters)g->next_letter=n;else g->next_number=n;}g->letters=letters;auto& p=g->points[g->count++];strcpy(p.name,name);p.lat=lat;p.lon=lon;rc=save(group,*g);}}}release(g);return rc;}
+Result add(const char* group,const char* name,double lat,double lon,bool letters){if(!valid_point(name,lat,lon))return Result::Invalid;const auto now=static_cast<int64_t>(time(nullptr));const uint32_t utc=now>=track_format::min_utc&&now<track_format::max_utc?uint32_t(now):0;auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);if(rc==Result::Ok){if(g->count>=gps_waypoint_limit)rc=Result::Limit;else{for(unsigned i=0;i<g->count;++i)if(same(g->points[i].name,name)){rc=Result::Exists;break;}if(rc==Result::Ok){char generated[25];suggest(*g,letters,generated);if(same(name,generated)){auto n=next(*g,letters)+1;if(letters)g->next_letter=n;else g->next_number=n;}g->letters=letters;auto& p=g->points[g->count++];strcpy(p.name,name);p.lat=lat;p.lon=lon;p.utc=utc;rc=save(group,*g);}}}release(g);return rc;}
 Result remove(const char* group,unsigned i){auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);if(rc==Result::Ok){if(i>=g->count)rc=Result::Invalid;else{for(unsigned j=i+1;j<g->count;++j)g->points[j-1]=g->points[j];--g->count;rc=save(group,*g);}}release(g);return rc;}
 static bool replace_selected(const char* old_path,const char* new_path){
     maps::Scope scope;if(!maps::load_scope(scope)||!maps::collection_selected(scope,old_path))return true;

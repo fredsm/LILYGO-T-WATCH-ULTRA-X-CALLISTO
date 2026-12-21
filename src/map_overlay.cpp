@@ -221,7 +221,7 @@ GpxStatus parse_kml(const char* data,size_t size,GpxData& out){
     auto* k=new(mem) Kml{data,data+size,sink};bool ok=k->run();k->~Kml();std::free(mem);
     if(!ok){reset(out);return sink.limit?GpxStatus::Limit:GpxStatus::Invalid;}return GpxStatus::Ready;
 }
-GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,unsigned detail_budget,bool (*keep_going)()){
+GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,unsigned detail_budget,bool (*keep_going)(),uint16_t source){
     reset(out);if(!valid_output(out)||!map_data_path(path)||!in_folder(path,track_data_root))return GpxStatus::Invalid;
     StorageAccess lease;if(!lease)return GpxStatus::Unavailable;
     auto file=SD.open(path,FILE_READ);track_format::Header h;
@@ -231,8 +231,10 @@ GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,
     TrackGeometry full;
     if(detail&&detail_budget){
         const unsigned estimate=unsigned(std::min<size_t>(track_format::file_point_limit,(file.size()-track_format::header_bytes)/sizeof(track_format::Record)));
-        if(estimate&&estimate<=detail_budget){full.points=static_cast<TrackProjected*>(storage_allocate(size_t(estimate)*sizeof(TrackProjected)));if(full.points)full.capacity=estimate;}
+        const unsigned capacity=std::min(estimate,std::min(detail_budget,sampling::map_budget));
+        if(capacity){full.points=static_cast<sampling::Point*>(storage_allocate(size_t(capacity)*sizeof(sampling::Point)));if(full.points){full.capacity=capacity;for(unsigned i=0;i<capacity;++i)new(full.points+i) sampling::Point{};}}
     }
+    sampling::Sampler<> sampler(full.points,full.capacity);
     auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));
     if(!block){track_geometry_release(full);return GpxStatus::Unavailable;}
     const auto generation=storage_stats().media_generation;GpxStatus result=GpxStatus::Ready;
@@ -243,7 +245,7 @@ GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,
         const auto r=track_format::read_block(file,*block,total);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?GpxStatus::Unavailable:GpxStatus::Invalid;break;}
         for(unsigned i=0;i<block->count();++i){
             const auto& record=block->records[i];RoutePoint p{record.lat(),record.lon(),record.split()||!total};last=p;split|=p.starts_segment;
-            if(full.points){if(full.count==full.capacity)track_geometry_release(full);else full.points[full.count++]=track_project(p);}
+            if(full.points){sampling::Point sample;if(!sampling::from_track(sample,record,source)||!sampler.push(sample)){result=GpxStatus::Invalid;break;}}
             if(total%stride==0){
                 if(out.count==out.capacity){if(out.capacity<2){result=GpxStatus::Limit;break;}compact();}
                 if(total%stride==0){p.starts_segment|=split;out.points[out.count++]=p;last_kept=total;split=false;}
@@ -257,6 +259,7 @@ GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,
     if(result==GpxStatus::Ready&&last_kept!=total-1){if(out.count==out.capacity){if(out.capacity<2)result=GpxStatus::Limit;else compact();}if(result==GpxStatus::Ready){last.starts_segment|=split;out.points[out.count++]=last;}}
     if(result!=GpxStatus::Ready){track_geometry_release(full);reset(out);return result;}
     out.line_count=1;auto& line=out.lines[0];line=GpxLine{};line.track=line.recorded=true;line.count=out.count;line.simplified=out.count<total;
+    full.original_count=total;if(full.points)full.count=sampler.finish();
     const char* name=std::strrchr(path,'/');name=name?name+1:path;std::snprintf(line.name,sizeof(line.name),"%s",name);
     if(detail)*detail=full;else track_geometry_release(full);return GpxStatus::Ready;
 }

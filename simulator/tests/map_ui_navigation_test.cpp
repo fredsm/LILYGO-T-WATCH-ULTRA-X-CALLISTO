@@ -7,10 +7,13 @@
 #include "../../src/map_vector_renderer.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
+#include "../../src/sim/pointer.hpp"
+#include "../../src/watch_display_geometry.h"
 #include "../../src/power_manager.h"
 #include "../../src/motion_wake.h"
 #include "../../src/map_search_builder.h"
 #include "../../src/map_scope.h"
+#include "../../src/map_service.h"
 #include "../../src/map_download.h"
 #include "../../src/waypoint_groups.h"
 #include "../../src/storage_manager.h"
@@ -42,6 +45,21 @@ static lv_obj_t* find_dropdown(lv_obj_t* o){
     return nullptr;
 }
 static void pump(){for(unsigned i=0;i<60;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
+static lv_indev_t* touch_input;
+static lv_point_t touch_point{};
+static bool touch_down=false;
+static void read_touch(lv_indev_t*,lv_indev_data_t* data){data->point=touch_point;data->state=touch_down?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;}
+static void tap(int x,int y){
+    touch_point={x,y};
+    touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();
+    touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);pump();
+}
+static bool tap_apply(){
+    auto* l=label(lv_screen_active(),"Apply layers");if(!l)return false;
+    lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(l),&a);
+    // Tap the newly enlarged left side instead of synthesizing a click event.
+    tap(a.x1+12,(a.y1+a.y2)/2);return !label(lv_screen_active(),"LAYERS");
+}
 static bool click(const char* t){auto* l=label(lv_screen_active(),t);if(!l)return false;lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);pump();return true;}
 static lv_obj_t* control_at(int x,int y){
     auto* root=lv_screen_active();lv_obj_update_layout(root);
@@ -73,6 +91,8 @@ int main(){
     lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
+    touch_input=lv_indev_create();lv_indev_set_type(touch_input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(touch_input,read_touch);
+    lv_indev_set_scroll_limit(touch_input,35);lv_indev_set_mode(touch_input,LV_INDEV_MODE_EVENT);
     sim::initialize_screens(sim::create_clock());power_init();map_screen_show_gps();pump();
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Search"));
     // The button retains its exact position and normal circular style.
@@ -93,8 +113,17 @@ int main(){
     power_set_save_enabled(true);screenoff();CHECK(power_motion_wake(lv_tick_get())&&!power_motion_glance()&&lv_screen_active()==map);
     power_set_save_enabled(false);
     pump();
-    auto* shortcut=control_at(378,126);CHECK(shortcut);lv_obj_send_event(shortcut,LV_EVENT_CLICKED,nullptr);pump();CHECK(label(lv_screen_active(),"LAYERS"));
-    {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* apply=label(lv_screen_active(),"Apply layers");CHECK(back&&apply&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_obj_get_parent(lv_obj_get_parent(apply)));}
+    auto* shortcut=control_at(378,126);CHECK(shortcut&&control_at(345,126)==shortcut);
+    lv_obj_get_coords(shortcut,&bounds);CHECK(lv_obj_get_width(shortcut)>=54&&lv_obj_get_height(shortcut)>=54);
+    CHECK(watch_display_contains(bounds.x1-2,bounds.y1-2)&&watch_display_contains(bounds.x2+2,bounds.y2+2)&&bounds.y2+2<158);
+    tap(345,126);CHECK(label(lv_screen_active(),"LAYERS"));
+    {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* apply=label(lv_screen_active(),"Apply layers");CHECK(back&&apply);
+     auto* back_btn=lv_obj_get_parent(back);auto* apply_btn=lv_obj_get_parent(apply);auto* header=lv_obj_get_parent(apply_btn);
+     CHECK(lv_obj_get_parent(back_btn)==header);lv_obj_update_layout(lv_screen_active());
+     lv_area_t a,b,h;lv_obj_get_coords(apply_btn,&a);lv_obj_get_coords(back_btn,&b);lv_obj_get_coords(header,&h);
+     CHECK(lv_obj_get_width(apply_btn)>=172&&lv_obj_get_height(apply_btn)>=54);
+     CHECK(a.x1-3>b.x2&&a.y1-3>=h.y1&&a.y2+3<=h.y2);
+     CHECK(watch_display_contains(a.x1-3,a.y1-3)&&watch_display_contains(a.x2+3,a.y1-3));}
     CHECK(map_screen_gps_back());pump();CHECK(!label(lv_screen_active(),"MAPS MENU")&&!label(lv_screen_active(),"LAYERS"));
     CHECK(menu());
     {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* cancel=label(lv_screen_active(),"Cancel");auto* search=label(lv_screen_active(),"Search");CHECK(back&&cancel&&search);
@@ -107,9 +136,9 @@ int main(){
     const char* layer_names[]={"Live Waypoints","Live Car Location","Live Tracker","Saved Waypoints","Car Location History","Saved Tracker"};
     int previous=-1;
     for(auto name:layer_names){auto* l=label(lv_screen_active(),name);CHECK(l);int index=lv_obj_get_index(lv_obj_get_parent(l));CHECK(index>previous);previous=index;}
-    CHECK(click("Live Car Location")&&click("Live Tracker")&&click("Apply layers"));
+    CHECK(click("Live Car Location")&&click("Live Tracker")&&tap_apply());
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-car",true));p.end();}
-    CHECK(menu()&&click("Layers")&&click("Live Car Location")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Live Car Location")&&tap_apply());
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-car",false));p.end();}
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-track",true));p.end();}
     CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
@@ -272,7 +301,16 @@ int main(){
     CHECK(click("History")&&click("HistoryHike")&&click("HistoryPark")&&click("View on map"));pump();
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Groups: 2 / 2 | 2 points"));
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"WAYPOINT HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
-    CHECK(gps_navigation_history_back());sim::show_home();pump();
+    CHECK(gps_navigation_history_back());
+    // More than 512 selected saved locations: sample across all five groups,
+    // not just the first four groups. Temporary view leaves collections alone.
+    maps::Scope many;maps::clear_collections(many);
+    for(unsigned group=0;group<5;++group){char name[24],path[128];std::snprintf(name,sizeof(name),"Sample group %u",group);CHECK(waypoints::path(name,path,sizeof(path)));
+        auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("#CALLISTO,WAYPOINTS,2,0,1,1\n");
+        for(unsigned i=0;i<gps_waypoint_limit;++i){char row[80];std::snprintf(row,sizeof(row),"P%u,%.7f,-80,1700000000\n",i,35.0+group*.01+i*.00001);f.print(row);}f.close();CHECK(maps::set_collection(many,path,true));}
+    CHECK(maps::maps_open_history(maps::MapCaller::Waypoints,many)==maps::MapServiceStatus::Ready);pump();
+    CHECK(map_screen_is_active()&&label(lv_screen_active(),"Groups: 5 / 5 | 321 points (sampled/limited)"));
+    CHECK(map_screen_gps_back());pump();CHECK(gps_navigation_history_back());sim::show_home();pump();
     saved_places_show();pump();CHECK(label(lv_screen_active(),"SAVED PLACES"));
     {auto* back=label(lv_screen_active(),"Back");auto* refresh=label(lv_screen_active(),"Refresh");CHECK(back&&refresh&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_screen_active()&&lv_obj_get_parent(lv_obj_get_parent(refresh))==lv_screen_active());}
     CHECK(click("Refresh")&&label(lv_screen_active(),"SAVED PLACES"));sim::show_home();pump();

@@ -445,6 +445,13 @@ add_executable(map_overlay_test tests/map_overlay_test.cpp)
 target_link_libraries(map_overlay_test PRIVATE simulator_ui)
 add_test(NAME map_overlay_formats COMMAND map_overlay_test)
 
+add_executable(map_sampling_test tests/map_sampling_test.cpp)
+add_test(NAME map_adaptive_sampling COMMAND map_sampling_test)
+
+add_executable(waypoint_timestamp_test tests/waypoint_timestamp_test.cpp)
+target_link_libraries(waypoint_timestamp_test PRIVATE simulator_ui)
+add_test(NAME waypoint_utc_compatibility COMMAND waypoint_timestamp_test)
+
 add_executable(map_overlay_scene_test tests/map_overlay_scene_test.cpp)
 target_link_libraries(map_overlay_scene_test PRIVATE simulator_ui)
 add_test(NAME map_overlay_scene_and_guidance COMMAND map_overlay_scene_test)

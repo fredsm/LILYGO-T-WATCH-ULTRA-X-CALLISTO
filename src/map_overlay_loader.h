@@ -11,11 +11,14 @@ struct OverlayScene {
     TrackGeometry tracks[overlay_line_budget]{};
     map_geometry::FitBounds track_bounds{};
     unsigned count=0,line_count=0,waypoint_count=0,files=0,failed=0;
-    bool truncated=false,temporary=false;
+    bool truncated=false,temporary=false,sampled=false;
 };
-bool overlay_request(uint32_t generation,const Scope* history_selection=nullptr);
+bool overlay_request(uint32_t generation,const Scope* history_selection=nullptr,bool sample_saved=true);
 bool overlay_poll();
 void overlay_cancel();
+// UI-only: hide saved display samples without discarding route metadata or
+// scheduling another SD read. A later enable can rebuild the scene.
+void overlay_drop_track_samples();
 const OverlayScene* overlay_scene();
 uint32_t overlay_scene_revision(); // UI only; changes on publication or release
 bool overlay_pending();

@@ -84,7 +84,7 @@ int main(){
     // Temporary history uses only selected native GPX files, including a
     // disabled file explicitly requested by the user, without saving rules.
     const char* track="/maps/mapsdata/Tracks/Selected.gpx";
-    CHECK(write(track,"<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>"));
+    CHECK(write(track,"<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'><time>2023-11-14T22:13:20Z</time></trkpt><trkpt lat='35.001' lon='-80'><time>2023-11-14T17:13:25.123-05:00</time></trkpt></trkseg></trk></gpx>"));
     CHECK(write("/maps/mapsdata/Tracks/Unselected.gpx","<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
     CHECK(write("/maps/mapsdata/Tracks/NotRecorded.gpx","<gpx><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
     // The combined settings record is authoritative once created. Persist
@@ -94,14 +94,15 @@ int main(){
     Scope selection;clear_collections(selection);CHECK(set_collection(selection,track,true)&&set_collection(selection,"/maps/mapsdata/Tracks/NotRecorded.gpx",true));
     overlay_cancel();CHECK(overlay_request(gen,&selection)&&storage_sim_pump()&&overlay_poll());
     CHECK(overlay_scene()&&overlay_scene()->temporary&&overlay_scene()->files==1&&overlay_scene()->failed==1&&overlay_scene()->count==2);
+    CHECK(overlay_scene()->tracks[0].count==2&&overlay_scene()->tracks[0].points[0].utc==1700000000u&&overlay_scene()->tracks[0].points[1].utc==1700000005u);
     CHECK(load_scope(scope)&&collection_selected(scope,"/map/Trails"));CHECK(load_layer_rules(rules)&&!layer_rule(rules,track).enabled);
     // A collection containing only disabled geometry must not reserve a scene.
     Scope hidden_track;clear_collections(hidden_track);CHECK(set_collection(hidden_track,track,true));
     CHECK(save_map_settings(hidden_track,rules));overlay_cancel();
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll()&&!overlay_scene());
     CHECK(SD.remove(track)&&SD.remove("/maps/mapsdata/Tracks/Unselected.gpx")&&SD.remove("/maps/mapsdata/Tracks/NotRecorded.gpx"));
-    // A saved native track exceeds the previous GPX point limit, yet retains
-    // full display detail and a bounded route overview. Export is explicit.
+    // A saved native track exceeds the old GPX limit. Display sampling is
+    // bounded independently of the existing route overview and full export.
     const char* native="/maps/mapsdata/Tracks/Long.trk";
     auto f=SD.open(native,FILE_WRITE);CHECK(track_format::write_header(f,{1700000000,0,5}));
     track_format::Block block;
@@ -114,13 +115,28 @@ int main(){
     Scope native_selection;clear_collections(native_selection);CHECK(set_collection(native_selection,native,true));
     overlay_cancel();CHECK(overlay_request(gen,&native_selection)&&storage_sim_pump()&&overlay_poll());
     scene=overlay_scene();CHECK(scene&&scene->files==1&&scene->line_count==1&&scene->lines[0].recorded&&scene->lines[0].simplified);
-    CHECK(scene->tracks[0].count==9000&&scene->tracks[0].bounds&&scene->track_bounds.count==9000&&!scene->truncated);
-    CHECK(scene->tracks[0].points[4500].split());
+    const auto& sampled=scene->tracks[0];CHECK(sampled.original_count==9000&&sampled.count<=sampling::map_budget&&sampled.capacity<=sampling::map_budget&&sampled.bounds&&scene->track_bounds.count==sampled.count&&scene->sampled&&!scene->truncated);
+    CHECK(sampled.points[0].utc==1700000000u&&sampled.points[sampled.count-1].utc==1700000000u+8999*5);
+    bool gap=false;for(unsigned i=1;i<sampled.count;++i)if(sampled.points[i-1].utc<1700000000u+4500*5&&sampled.points[i].utc>=1700000000u+4500*5){CHECK(sampled.points[i].split());gap=true;}CHECK(gap);
     // Dense, straight sections are reduced to a bounded display workload;
     // later points remain visible at high zoom, even beyond point 8192.
     unsigned segments=0;auto increment=[](const OverlaySegment&,void* p){++*static_cast<unsigned*>(p);};
     CHECK(overlay_segments(*scene,{35.45,-80},8,410,502,768,increment,&segments)>0&&segments<768);
     segments=0;CHECK(overlay_segments(*scene,{35.899,-80},17,410,502,768,increment,&segments)>0&&segments<768);
+    const auto route_count=scene->count;const auto revision=overlay_scene_revision();overlay_drop_track_samples();
+    CHECK(overlay_scene()==scene&&scene->count==route_count&&!scene->tracks[0].points&&overlay_scene_revision()!=revision&&!overlay_pending());
+    // Selected but hidden saved tracks retain route metadata only.
+    CHECK(save_map_settings(native_selection,rules));overlay_cancel();CHECK(overlay_request(gen,nullptr,false)&&storage_sim_pump()&&overlay_poll());
+    CHECK(overlay_scene()&&overlay_scene()->line_count==1&&!overlay_scene()->tracks[0].points&&overlay_scene()->lines[0].simplified);
+    // Multiple file quotas never exceed the common track budget. A small
+    // recording gets its own timestamps and endpoints, not starved.
+    const char* short_path="/maps/mapsdata/Tracks/Short.trk";f=SD.open(short_path,FILE_WRITE);CHECK(track_format::write_header(f,{1700000000,1,5}));
+    track_format::Record pair[]={track_format::make(350000000,-800000000,1700000000,0,false,true,false),track_format::make(350010000,-800000000,1700000005,0,false,false,false)};
+    CHECK(track_format::prepare(block,0,pair,2)&&track_format::write_block(f,block));f.close();
+    CHECK(set_collection(native_selection,short_path,true));overlay_cancel();CHECK(overlay_request(gen,&native_selection)&&storage_sim_pump()&&overlay_poll());
+    scene=overlay_scene();CHECK(scene&&scene->files==2&&scene->line_count==2&&scene->tracks[0].capacity+scene->tracks[1].capacity<=sampling::map_budget);
+    CHECK(scene->tracks[1].count==2&&scene->tracks[1].points[0].utc==1700000000u&&scene->tracks[1].points[1].utc==1700000005u&&!scene->lines[1].simplified);
+    CHECK(set_collection(native_selection,short_path,false)&&SD.remove(short_path));
     CHECK(track_export::gpx(native,[](void*){return false;})==track_export::Result::Cancelled);
     CHECK(!SD.exists("/GPS/TrackExports/.export.part"));
     CHECK(track_export::gpx(native)==track_export::Result::Saved);

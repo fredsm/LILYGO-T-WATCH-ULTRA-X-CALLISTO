@@ -1,6 +1,7 @@
 #pragma once
 #include "map_scope.h"
 #include "vault_manager.h"
+#include "map_sampling.h"
 #include <stdint.h>
 namespace car_history {
 constexpr unsigned visible_limit=512;
@@ -8,7 +9,7 @@ constexpr unsigned filename_capacity=24;
 enum class Source:uint8_t { Gps,MapCenter,MapPick,ExternalGps };
 struct Entry {
     double lat=0,lon=0;
-    double x0=0,y0=0; // derived z0 projection, never persisted
+    maps::sampling::Point map_point{}; // derived projection and UTC, never persisted
     int64_t time=0; // UTC seconds; zero means clock unavailable
     float accuracy=-1;
     uint32_t id=0;
@@ -27,7 +28,8 @@ bool clear_all();
 Status mutation_status();
 uint32_t revision();
 // One history view per active GPS screen. nullptr scope = standalone history.
-bool request_view(const maps::Scope* scope,unsigned offset,unsigned limit);
+// Map sampling is opt-in and does not change standalone history pagination.
+bool request_view(const maps::Scope* scope,unsigned offset,unsigned limit,bool sample_for_map=false);
 void cancel_view();
 Status view_status();
 const View* view(); // UI-only borrow; invalid on cancel/new request

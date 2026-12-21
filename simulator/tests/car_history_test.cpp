@@ -33,6 +33,11 @@ int main(){
     CHECK(request_view(nullptr,0,2)&&view()&&view()->count==2&&view()->more&&view()->entries[0].source==Source::MapPick);
     Entry first=view()->entries[0];CHECK(!strcmp(first.name,"Test parking"));cancel_view();
     CHECK(request_view(nullptr,2,2)&&view()&&view()->count==1&&view()->entries[0].accuracy==4.5f);cancel_view();
+    // Map sampling uses the bounded algorithm but preserves actual metadata
+    // across the whole selection. Standalone pagination is unchanged.
+    CHECK(request_view(&selected,0,2,true)&&view()&&view()->count==2&&view()->more);
+    CHECK(view()->entries[0].source==Source::MapPick&&view()->entries[1].source==Source::Gps);
+    CHECK(view()->entries[0].map_point.kind()==maps::sampling::Kind::CarHistory&&view()->entries[0].map_point.utc==maps::sampling::utc_or_zero(view()->entries[0].time));cancel_view();
     CHECK(car_finder_restore(first.lat,first.lon));CHECK(request_view(&selected,0,visible_limit)&&view()->count==3);cancel_view();
     CHECK(erase(first)&&mutation_status()==Status::Ready&&request_view(&selected,0,visible_limit)&&view()->count==2);cancel_view();
     CHECK(car_finder_clear()&&!car_finder_has());CHECK(request_view(&selected,0,visible_limit)&&view()->count==2);cancel_view();

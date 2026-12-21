@@ -3,6 +3,7 @@
 #endif
 #include "secure_storage.h"
 #include "waypoint_groups.h"
+#include "track_format.h"
 #include "memory_manager.h"
 #include "encryption_sd.h"
 #include "nfc_profiles.h"
@@ -15,6 +16,7 @@
 #include <lvgl.h>
 #include <cassert>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 int main(){
@@ -102,14 +104,19 @@ int main(){
     char default_path[128];assert(waypoints::path("Default",default_path,sizeof(default_path)));
     assert(SD.exists(default_path)&&sim_sd_files[default_path]->compare(0,5,"TWENC")==0);
     assert(waypoints::create("Protected group")==Result::Ok);
+    const auto before_waypoint=std::time(nullptr);
     assert(waypoints::add("Protected group","001",35.1,-80.2,false)==Result::Ok);
+    const auto after_waypoint=std::time(nullptr);
     char group_path[128];assert(waypoints::path("Protected group",group_path,sizeof(group_path)));
     auto stored_group=sim_sd_files.find(group_path);
     assert(stored_group!=sim_sd_files.end()&&stored_group->second&&stored_group->second->compare(0,5,"TWENC")==0);
-    auto* group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1);waypoints::release(group);
+    auto* group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1);
+    const auto protected_utc=group->points[0].utc;
+    if(before_waypoint>=track_format::min_utc&&after_waypoint<track_format::max_utc)assert(protected_utc>=before_waypoint&&protected_utc<=after_waypoint);else assert(!protected_utc);
+    waypoints::release(group);
     std::string old=std::string(group_path)+".secure-old",partial=std::string(group_path)+".secure-part";
     assert(SD.rename(group_path,old.c_str()));{auto f=SD.open(partial.c_str(),FILE_WRITE);assert(f);f.print("interrupted");f.close();}
-    group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
+    group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&group->points[0].utc==protected_utc&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
     assert(SD.exists(path(Dataset::Waypoints))&&*sim_sd_files[path(Dataset::Waypoints)]==legacy_ciphertext);
     // Page names are temporary, tracked PSRAM; never retain a permanent SRAM table.
     const auto page_before=tw_memory::stats(MemoryOwner::Maps).bytes;

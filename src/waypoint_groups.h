@@ -5,7 +5,9 @@ constexpr unsigned gps_waypoint_limit=128;
 constexpr unsigned gps_waypoint_visible_limit=512;
 constexpr unsigned waypoint_group_name_capacity=64;
 constexpr char waypoint_group_root[]="/maps/mapsdata/Waypoints";
-struct GpsWaypoint {char name[25]{};double lat=0,lon=0;};
+// UTC seconds, zero means unavailable (including version 1 groups). Uses the
+// alignment gap before the coordinates where available.
+struct GpsWaypoint {char name[25]{};uint32_t utc=0;double lat=0,lon=0;};
 namespace waypoints {
 using Result=vault::Result;
 struct Group {GpsWaypoint points[gps_waypoint_limit];unsigned count=0,next_number=1,next_letter=1;bool letters=false;};

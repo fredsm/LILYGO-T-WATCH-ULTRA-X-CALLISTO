@@ -44,8 +44,10 @@ int main(){
     CHECK(identify(spoof,std::strlen(spoof))==Type::Unknown);
     const char* waypoint="#CALLISTO,WAYPOINTS,1,0,1,1\n";
     const char* history="#CALLISTO,CAR_HISTORY,1,1\n";
-    const char* future="#CALLISTO,WAYPOINTS,2,0,1,1\n";
+    const char* dated="#CALLISTO,WAYPOINTS,2,0,1,1\n";
+    const char* future="#CALLISTO,WAYPOINTS,3,0,1,1\n";
     CHECK(identify(waypoint,std::strlen(waypoint))==Type::Waypoints&&identify(history,std::strlen(history))==Type::CarHistory);
+    CHECK(identify(dated,std::strlen(dated))==Type::Waypoints);
     CHECK(identify(future,std::strlen(future))==Type::Unknown);
     uint32_t field=0;const char* digits="4294967295,";
     CHECK(data_format::uint_field(digits,field,',')&&field==UINT32_MAX&&!*digits);
