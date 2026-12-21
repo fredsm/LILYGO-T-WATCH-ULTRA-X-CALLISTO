@@ -1,6 +1,6 @@
 # BLE architecture
 
-## Stage 1A–1C: NimBLE host checkpoint
+## Stage 1: single NimBLE host (implementation checkpoint)
 
 The existing `twatch_ultra` environment now pins NimBLE-Arduino 2.5.1.
 The rollback reference is `baseline/bluedriod-cutoff`; there is no dual-host
@@ -22,23 +22,37 @@ Overflow is counted, never blocked. Registration changes invalidate queued
 reports; observations older than one second are discarded and counted instead
 of being associated with a new location or creating delayed alerts. The last
 scanner closes its queue; manual ON and non-scanning
-leases do not require a queue. The `esp_ble_gap_cb_param_t` compatibility
-adapter is data-only and does not invoke the old GAP host. Extended reports
-and active scanning are outside this checkpoint.
+leases do not require a queue. All passive consumers now use the neutral
+BleAdvertisement record directly;
+the Bluedroid scan adapter and simulator API mocks are removed. Extended
+reports and active scanning remain out of scope.
 
-Available for hardware verification: Bluetooth status/ON/Auto/OFF, passive
-observations by BLE Audit, Analyze, Scanner, Wardriver, signatures/monitor,
-Drone ID, and the GATT Explorer device list. The existing Bluedroid
-connection/advertising implementations are fenced off: GATT enumeration,
-tracker ring, Mouse, Test Advertisements and RID Spoof are unavailable until
-individually migrated. The old unauthenticated Phone Link remains disabled.
-The PM8 connection-interval policy is retained as a simulator fixture, but
-its Bluedroid transport calls are not enabled on firmware.
+- Bluetooth status reports the actual host, passive scan state, controller
+  address and connection count.
+- BLE Audit, Analyze, Scanner, Wardriver, signatures/monitor and Drone ID
+  share the same bounded passive scanner.
+- GATT Explorer promotes its own sole scan lease to an exclusive client
+  lease for the selected peripheral, discovers services/characteristics only
+  (16 services, 48 result rows, 8-second connect and 20-second overall limit),
+  and closes the connection and host before releasing that lease.
+- Test Advertisements and RID Spoof use nonconnectable native advertisements
+  with a 30-second NimBLE host deadline. Only explicit test transmissions
+  are allowed. RID uses a fixed clearly marked test identifier and the
+  normal host address, without rotating or impersonating identities.
+- Mouse uses the native NimBLE HID service with encrypted input, bonding,
+  cached battery level and a non-blocking input-report release. Smart Power
+  may slow disconnected advertisements, never an active HID connection.
+- Both advertisement tools, GATT Explorer and Mouse have typed exclusive
+  owners. An owner cannot interrupt another consumer; incomplete teardown
+  retains the lease for retry. Manual ON is restored after a connection
+  owner has fully stopped the host.
+- The old unauthenticated Phone Link and automatic nearest-tracker ring are
+  disabled, not carried onto the new transport. The PM8 interval adapter now
+  uses a native connection handle; no production phone session attaches yet.
 
 Next milestones, in order:
 
-1. Finish Stage 1 tool migrations and retire the remaining legacy adapter
-   code; verify NimBLE on the watch.
+1. Verify Stage 1 with both CI workflows, the linked firmware map, and the watch.
 2. Stage 2: lightweight GATT discovery, capability negotiation, secure
    connections, fallback transport.
 3. Stage 3: L2CAP CoC primary bidirectional, credit-controlled transport.
@@ -53,8 +67,10 @@ Run the existing firmware and simulator CI builds. The new
 `ble_nimble_host_manager` test exercises the actual shared lease/queue
 manager against a simulated host, including startup/scan/stop failures,
 allocation failure, bounded dispatch, queue overflow, membership changes,
-Wi-Fi admission, and independent owner release. The test cannot validate
-actual VHCI, HCI timing, or controller RAM consumption.
+Wi-Fi admission, typed exclusive leases, scan promotion, bounded advertisements,
+stop retry, authenticated-handle interval negotiation, HID state transitions,
+and independent owner release. The test cannot validate
+actual VHCI, HCI timing, pairing interoperability or controller RAM consumption.
 
 On the baseline branch and again on this checkpoint, record firmware image
 size, free and largest **internal** heap before BLE, with manual ON but no
@@ -69,11 +85,9 @@ known advertisement data appears unchanged. Verify the linked firmware map
 contains no live Bluedroid host entry points before declaring removal final.
 No on-device memory numbers are claimed until measured.
 
-## Original tool design and migration reference
+## Tool design
 
-The following sections describe the existing individual tool contracts.
-Where they mention Bluedroid callbacks or active GATT/HID/advertising,
-those are the migration targets rather than active checkpoint functionality.
+The following sections describe the individual tool contracts.
 
 The core **Bluetooth** tool opens the existing radio-status screen (also used
 by the Power/swipe navigation). It is a protected system control, separate from
@@ -85,9 +99,7 @@ and the screen reports that status. The last owner releases the controller.
 Exclusive HID/advertiser admission continues to reject other active owners.
 Task Manager can stop the manual claim as well as the individual tools.
 
-Existing scan, stack and advertising APIs retain their names and ownership
-semantics; Bluetooth Manager is the common hardware access layer. Full GATT
-connection/owner centralization is a separate future revision.
+Bluetooth Manager owns the shared hardware lease and typed exclusive owners. The future phone GATT service and transport will use the same manager, not a second stack.
 
 BLE Audit uses the shared passive scanner and its existing privacy/pairing heuristics. Nearby advertisements enter a bounded queue and the signature engine evaluates raw advertising fields on the UI task before the discovery table can discard hits.
 
@@ -104,7 +116,7 @@ future authenticated data peripheral. It does not pair, authenticate, acquire
 a radio, send payloads or expose a new service.
 
 1. On the UI task, after authentication with a live connection and one
-   shared stack lease, call ble_link_attach(peer). Keep the returned nonzero
+   shared stack lease, call ble_link_attach(handle). Keep the returned nonzero
    session token. Other GATT users remain protected by default.
 2. Use ble_link_activity(token, traffic) for Routine, Transfer or Idle.
    Report Transfer before a burst, retain it through backpressure and report
@@ -114,12 +126,11 @@ a radio, send payloads or expose a new service.
 3. Detach with ble_link_detach(token) on disconnect or authorization loss,
    before releasing the lease. A new token rejects stale activity and detach
    calls. Final stack release invalidates the lease generation.
-4. The shared GAP callback publishes a single matching peer completion.
+4. The shared GAP callback publishes a single matching connection-handle completion.
    UI code checks the actual interval and latency. Only one request can be
    outstanding. Wait up to eight seconds, then retry after five and thirty
    seconds, at most three attempts per target. A changed target resets the
-   retry budget. No rejection triggers controller teardown. The peer address
-   is kept only in RAM and excluded from diagnostics.
+   retry budget. No rejection triggers controller teardown. The connection handle is session-local and excluded from diagnostics.
 
 ## BLE Audit: signatures and monitoring
 
@@ -166,7 +177,7 @@ Files are limited to 8192 bytes and 16 records. All fields are required; unknown
 
 ## BLE Spoof: controlled lab tests
 
-BLE Spoof replaces the standalone RID Spoof tile. The existing RID screen is nested, not enhanced; use it only for isolated authorized receiver tests.
+BLE Spoof replaces the standalone RID Spoof tile. The RID screen is nested and uses a fixed synthetic test fixture with a 30-second limit; use it only for isolated authorized receiver tests.
 
 The lab beacon is non-connectable, with exclusive advertising ownership so it cannot take over phone-link or active scanners. TEST PROFILES provides four independently saved local slots. Each has an optional 12-character alphanumeric/underscore/hyphen suffix (the advertised name always starts with TW-TEST), a 5/10/30-second limit, and a 500/1000/2000 ms interval. Save & Select makes the chosen slot active for this session. Transmission requires an explicit START TEST and stops on timeout, screen exit, tool disable, task-manager stop or shutdown. No custom MAC, arbitrary raw payload, manufacturer impersonation or flood mode is added.
 
@@ -174,4 +185,4 @@ Optional audio notifications remain a follow-up; they must coexist with the alar
 
 ## Hardware validation
 
-Verify passive matches on known test advertisements, rule selections after reboot, cooldown, import/export with USB ownership, opt-in history restoration/clear, and exclusive test beacon start/stop with a second receiver. Verify behavior on the physical watch before relying on alerts.
+Verify passive matches on known test advertisements, rule selections after reboot, cooldown, import/export with USB ownership, opt-in history restoration/clear, and exclusive test beacon start/stop with a second receiver. Verify read-only GATT discovery, cancellation during connection and enumeration, refusal/timeout with a sleeping peripheral, both finite advertisement tests and automatic release, HID pairing/reconnection/reports and wake from slow advertising, and radio Off while each exclusive owner is active. Verify that manual ON survives owner release and no other scanner is interrupted. Confirm behavior on the physical watch before relying on alerts.

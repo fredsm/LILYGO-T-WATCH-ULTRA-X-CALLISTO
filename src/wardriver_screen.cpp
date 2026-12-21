@@ -17,7 +17,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include <cmath>
 #include "scan_radio.h"
 #include "radio_selection_ui.h"
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 #include "bluetooth_manager.h"
 #include "wifi_beacon_manager.h"
 #include "flock.h"
@@ -172,24 +172,24 @@ static void wd_beacon_cb(const WifiBeacon *b) {
 // ─── BLE scan-result consumer (BT task) ──────────────────────
 // The shared scan manager pre-filters to inquiry responses and handles the
 // controller lifecycle; we only need to act on each result.
-static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
+static void ble_gap_cb(const BleAdvertisement *param) {
     if (!is_running || !ap_queue || !wd_bt_en) return;
 
-    auto &res = param->scan_rst;
+    auto &res = *param;
     RawAp raw = {};
-    memcpy(raw.mac, res.bda, 6);
+    memcpy(raw.mac, res.address, 6);
     raw.rssi    = (int8_t)res.rssi;
     raw.channel = 0;
     raw.type    = 'L';
     raw.category=TR_CAT_DEVICE;raw.observed_ms=millis();
 
-    if (res.ble_addr_type == BLE_ADDR_TYPE_RANDOM)
+    if (res.address_type == BLE_ADDRESS_RANDOM)
         snprintf(raw.auth, sizeof(raw.auth), "[LE] [RANDOM]");
     else
         snprintf(raw.auth, sizeof(raw.auth), "[LE]");
 
-    const uint8_t *adv       = res.ble_adv;
-    int            total_len = (int)res.adv_data_len + (int)res.scan_rsp_len;
+    const uint8_t *adv       = res.data;
+    int            total_len = res.length;
     for (int pos = 0; pos < total_len; ) {
         uint8_t seg_len = adv[pos];
         if (seg_len == 0) break;
@@ -211,9 +211,9 @@ static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
     }
 
     if(flock_check(raw.mac, raw.rssi, raw.ssid, 'L'))raw.category=TR_CAT_FLOCK;
-    if(airtag_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_AIRTAG;
-    if(flipper_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_FLIPPER;
-    if(skimmer_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_SKIMMER;
+    if(airtag_check(raw.mac, raw.rssi, res.address_type, res.data, total_len))raw.category=TR_CAT_AIRTAG;
+    if(flipper_check(raw.mac, raw.rssi, res.address_type, res.data, total_len))raw.category=TR_CAT_FLIPPER;
+    if(skimmer_check(raw.mac, raw.rssi, res.address_type, res.data, total_len))raw.category=TR_CAT_SKIMMER;
     ap_queue.send(raw);
 }
 

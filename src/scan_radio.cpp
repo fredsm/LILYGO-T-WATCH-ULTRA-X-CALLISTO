@@ -19,7 +19,7 @@ ScanRadioClient client=ScanRadioClient::Test;
 bool running=false, stopping=false, wifi=true, lora=true;
 uint32_t phase_ms=0, started_ms=0, duration_ms=SCAN_RADIO_SESSION_MS, sx_ms=0, sx_last=0;
 void wifi_observe(const WifiBeacon* b){++wifi_hits;auto cb=wifi_cb.load();if(cb)cb(b);}
-void ble_observe(esp_ble_gap_cb_param_t* b){
+void ble_observe(const BleAdvertisement* b){
     if(b){++ble_hits;auto cb=ble_cb.load();if(cb)cb(b);}
 }
 bool sx_begin(){

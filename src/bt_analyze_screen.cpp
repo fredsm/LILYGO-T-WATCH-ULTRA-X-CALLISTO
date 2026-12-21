@@ -42,16 +42,14 @@ static lv_obj_t *bucket_labels[N_BUCKETS];
 static int       bar_x[N_BUCKETS];
 
 struct BtDev {
-    esp_bd_addr_t bda;
+    uint8_t bda[6];
     int8_t        rssi;
     uint32_t      last_ms;
     bool          valid;
 };
 
-// Touched by the BT scan callback (Bluedroid task) on insert/update and by the
-// main task in refresh() on read/age-out. No lock — the writes are small and
-// the visualisation tolerates the occasional miscount of one. Done the same
-// way the AirTag dedup table is.
+// The shared scanner dispatches on the UI owner; refresh and scan updates
+// therefore access the same table without a cross-task lock.
 static BtDev* s_devs = nullptr;
 
 static volatile uint32_t s_pkts          = 0;   // total advertisements seen
@@ -59,7 +57,7 @@ static uint32_t          s_pps_last_pkts = 0;
 static uint32_t          s_last_tick_ms  = 0;
 static float             s_pps_smoothed  = 0.0f;
 static int               s_strongest_rssi = -127;
-static esp_bd_addr_t     s_strongest_bda  = {};
+static uint8_t s_strongest_bda[6] = {};
 static bool              s_running        = false;
 
 // ---- bucket helpers --------------------------------------------------------
@@ -87,18 +85,18 @@ static lv_color_t bucket_colour(int b)
     return lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
 }
 
-// ---- BLE callback (runs on Bluedroid task) ---------------------------------
+// ---- BLE callback (runs on UI owner) ---------------------------------
 
-static void scan_cb(esp_ble_gap_cb_param_t *param)
+static void scan_cb(const BleAdvertisement *param)
 {
     if (!s_running) return;
-    auto &r = param->scan_rst;
+    auto &r = *param;
     int8_t rssi = (int8_t)r.rssi;
     s_pkts++;
 
     if (rssi > s_strongest_rssi) {
         s_strongest_rssi = rssi;
-        memcpy(s_strongest_bda, r.bda, 6);
+        memcpy(s_strongest_bda, r.address, 6);
     }
 
     uint32_t now = millis();
@@ -111,7 +109,7 @@ static void scan_cb(esp_ble_gap_cb_param_t *param)
             if (empty_slot < 0) empty_slot = i;
             continue;
         }
-        if (memcmp(s_devs[i].bda, r.bda, 6) == 0) {
+        if (memcmp(s_devs[i].bda, r.address, 6) == 0) {
             s_devs[i].rssi    = rssi;
             s_devs[i].last_ms = now;
             return;
@@ -122,7 +120,7 @@ static void scan_cb(esp_ble_gap_cb_param_t *param)
         }
     }
     int slot = (empty_slot >= 0) ? empty_slot : oldest_slot;
-    memcpy(s_devs[slot].bda, r.bda, 6);
+    memcpy(s_devs[slot].bda, r.address, 6);
     s_devs[slot].rssi    = rssi;
     s_devs[slot].last_ms = now;
     s_devs[slot].valid   = true;

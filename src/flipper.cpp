@@ -8,7 +8,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include <SD.h>
 #include "storage_text.h"
 #include <string.h>
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 #include "freertos/queue.h"
 
 // Stock Flipper Zero firmware advertises a complete-local-name with this prefix.
@@ -155,12 +155,12 @@ bool flipper_check(const uint8_t *mac6, int8_t rssi, uint8_t addr_type,
 // BLE scan-result consumer for the standalone Flipper tile. The shared scan
 // manager already filters to inquiry responses and handles the BT controller
 // lifecycle.
-static void on_scan_result(esp_ble_gap_cb_param_t *param)
+static void on_scan_result(const BleAdvertisement *param)
 {
     if (!s_running) return;
-    auto &res = param->scan_rst;
-    int total = (int)res.adv_data_len + (int)res.scan_rsp_len;
-    flipper_check(res.bda, (int8_t)res.rssi, res.ble_addr_type, res.ble_adv, total);
+    auto &res = *param;
+    int total = res.length;
+    flipper_check(res.address, (int8_t)res.rssi, res.address_type, res.data, total);
 }
 
 bool flipper_start()
@@ -216,7 +216,7 @@ void flipper_bg_tick()
         t.tm_hour, t.tm_min, t.tm_sec);
     f.printf("\tMAC %02X:%02X:%02X:%02X:%02X:%02X (%s)",
         hit.mac[0], hit.mac[1], hit.mac[2], hit.mac[3], hit.mac[4], hit.mac[5],
-        hit.addr_type == BLE_ADDR_TYPE_RANDOM ? "RAND" : "PUB");
+        hit.addr_type == BLE_ADDRESS_RANDOM ? "RAND" : "PUB");
     f.print("\tSource BLE");
     f.printf("\tRSSI %d", hit.rssi);
     f.printf("\tName %s", hit.name);

@@ -12,11 +12,12 @@
 #include <cstdio>
 #include <cstring>
 namespace {
- bool scanning=false,finished=false,pairing=false,phone=false; int pair_count=0;
+ bool scanning=false,finished=false,pairing=false; int pair_count=0;
  uint32_t target=0,started=0; PortScanTech technique=PSTECH_TCP_CONNECT;
  PortScanPreset preset=PSPRE_TOP_20; uint16_t low=1,high=1024;
  int result_count=0; bool threats=true;
  PortScanResult results[]={{80,PSTATE_OPEN,0,"SIM HTTP service"},{443,PSTATE_OPEN,0,"SIM TLS service"}};
+ void audit_report(const BleAdvertisement*){}
  void update_scan(){if(scanning && lv_tick_get()-started>=600){scanning=false;finished=true;result_count=2;}}
 }
 bool portscan_start(uint32_t ip,PortScanTech tech,PortScanPreset pre,uint16_t lo,uint16_t hi){
@@ -40,8 +41,12 @@ uint16_t portscan_custom_lo(){return low;}
 uint16_t portscan_custom_hi(){return high;}
 void portscan_poll(){update_scan();}
 bool bpa_start(){
-    if(!tool_policy_enabled("tool:ble-audit/scanner")||ble_advertiser_active()||!radio_mode_allows(RadioKind::Bluetooth))return false;pairing=true;pair_count=2;return true;}
-void bpa_stop(){pairing=false;ble_signatures_stop();}
+    if(!tool_policy_enabled("tool:ble-audit/scanner")||!radio_mode_allows(RadioKind::Bluetooth))return false;
+    if(pairing)return true;
+    if(!ble_scan_add(audit_report))return false;
+    pairing=true;pair_count=2;return true;
+}
+void bpa_stop(){pairing=false;ble_scan_remove(audit_report);ble_signatures_stop();}
 bool bpa_is_running(){return pairing;}
 void bpa_clear(){pair_count=0;}
 int bpa_count(){if(pairing){const uint8_t adv[]={17,9,'S','I','M',' ','p','e','r','i','p','h','e','r','a','l',' ','1'};ble_signatures_observe(adv,sizeof(adv),-55,lv_tick_get());const uint8_t hid[]={3,3,0x12,0x18};ble_signatures_observe(hid,sizeof(hid),-55,lv_tick_get());}return pair_count;}
@@ -55,7 +60,3 @@ bool bpa_get(int i,BpaDevice* out){
 }
 bool bpa_get_by_mac(const uint8_t mac[6],BpaDevice* out){BpaDevice d{};for(int i=0;i<pair_count;++i)if(bpa_get(i,&d)&&!memcmp(d.mac,mac,6)){*out=d;return true;}return false;}
 const char* bpa_tags(const BpaDevice* d,char* out,int n){std::snprintf(out,n,"SIM - %s",d->hid?"PAIRING - HID - public":"private address");return out;}
-bool phone_link_start(){
-    return false;}
-void phone_link_stop(){phone=false;}
-bool phone_link_active(){return phone;}

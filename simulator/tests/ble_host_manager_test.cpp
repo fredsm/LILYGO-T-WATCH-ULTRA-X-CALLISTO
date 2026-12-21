@@ -1,5 +1,9 @@
 #include "../../src/bluetooth_manager.h"
 #include "../../src/ble_nimble_host.h"
+#include "../../src/ble_gatt_inspector.h"
+#include "../../src/ble_link_power.h"
+#include "../../src/mouse_hid.h"
+#include "hardware.hpp"
 #include "../../src/radio_manager.h"
 #include "../../src/memory_manager.h"
 #include <WiFi.h>
@@ -10,14 +14,17 @@
 static uint32_t ticks=0;
 extern "C" uint32_t lv_tick_get(){return ticks;}
 bool wifi_beacon_active(){return false;}
+bool radio_control_driver_busy(){return false;}
+bool tool_policy_enabled(const char*){return true;}
+int status_cache_battery_percent(){return 75;}
 namespace {
 unsigned a=0,b=0;
-esp_ble_gap_cb_param_t last{};
-void first(esp_ble_gap_cb_param_t* p){++a;last=*p;}
-void second(esp_ble_gap_cb_param_t*){++b;}
-void third(esp_ble_gap_cb_param_t*){}
-void fourth(esp_ble_gap_cb_param_t*){}
-void fifth(esp_ble_gap_cb_param_t*){}
+BleAdvertisement last{};
+void first(const BleAdvertisement* p){++a;last=*p;}
+void second(const BleAdvertisement*){++b;}
+void third(const BleAdvertisement*){}
+void fourth(const BleAdvertisement*){}
+void fifth(const BleAdvertisement*){}
 }
 #define CHECK(c) do{if(!(c)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#c);return 1;}}while(0)
 int main(){
@@ -45,12 +52,12 @@ int main(){
     ble_host_sim_report(r);
     CHECK(!a&&!b); // Host callback does not dispatch synchronously.
     bluetooth_manager_tick();
-    CHECK(a==1&&b==1&&last.scan_rst.bda[0]==0x12&&last.scan_rst.bda[5]==0xAB);
-    CHECK(last.scan_rst.adv_data_len==4&&!last.scan_rst.scan_rsp_len&&last.scan_rst.rssi==-77);
-    CHECK(last.scan_rst.ble_addr_type==1&&last.scan_rst.ble_evt_type==3);
-    CHECK(!memcmp(last.scan_rst.ble_adv,r.data,4));
+    CHECK(a==1&&b==1&&last.address[0]==0x12&&last.address[5]==0xAB);
+    CHECK(last.length==4&&!last.scan_response()&&last.rssi==-77);
+    CHECK(last.address_type==1&&last.event_type==3);
+    CHECK(!memcmp(last.data,r.data,4));
     r.event_type=4;ble_host_sim_report(r);bluetooth_manager_tick();
-    CHECK(last.scan_rst.scan_rsp_len==4&&!last.scan_rst.adv_data_len);
+    CHECK(last.length==4&&last.scan_response());
     const auto age=ble_scan_stats();
     ble_host_sim_report(r);ticks+=1001;bluetooth_manager_tick();
     CHECK(ble_scan_stats().expired==age.expired+1&&ble_scan_stats().delivered==age.delivered);
@@ -65,7 +72,8 @@ int main(){
     ble_scan_remove(second);unsigned old_a=a,old_b=b;
     bluetooth_manager_tick();CHECK(a==old_a&&b==old_b);
     CHECK(ble_scan_add(second)&&ble_scan_add(third)&&ble_scan_add(fourth)&&!ble_scan_add(fifth));
-    CHECK(!ble_exclusive_acquire()&&!ble_advertiser_acquire());
+    CHECK(!ble_exclusive_acquire(BleOwner::Mouse)&&!ble_exclusive_acquire(BleOwner::TestAdvertisement));
+    CHECK(!ble_scan_promote(first,BleOwner::GattExplorer));
     ble_scan_remove(first);ble_scan_remove(second);ble_scan_remove(third);ble_scan_remove(fourth);
     CHECK(!ble_scan_active()&&!ble_scan_confirmed()&&bluetooth_manager_ready());
     CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
@@ -89,5 +97,61 @@ int main(){
     CHECK(!ble_scan_add(first)&&bluetooth_manager_shutdown()&&!bluetooth_manager_powered());
     radio_manager_suspend(false);
     CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    // Controller-owned finite advertising, failure recovery and manual claim.
+    const uint8_t data[]={2,1,6};
+    CHECK(bluetooth_manager_set_powered(true));
+    CHECK(!ble_advertiser_start(BleOwner::TestAdvertisement,data,sizeof(data),100,30001));
+    ble_host_sim_advertising_failure(true,false);
+    CHECK(!ble_advertiser_start(BleOwner::TestAdvertisement,data,sizeof(data),100,30000));
+    CHECK(!bluetooth_manager_exclusive_active()&&bluetooth_manager_ready());
+    ble_host_sim_advertising_failure(false,false);
+    CHECK(ble_advertiser_start(BleOwner::TestAdvertisement,data,sizeof(data),100,30000));
+    CHECK(!ble_scan_add(first)&&!ble_exclusive_acquire(BleOwner::Mouse));
+    CHECK(ble_advertiser_active(BleOwner::TestAdvertisement));
+    ticks+=30001;CHECK(!ble_advertiser_active(BleOwner::TestAdvertisement));
+    ble_host_sim_advertising_failure(false,true);
+    CHECK(!ble_exclusive_release(BleOwner::TestAdvertisement)&&bluetooth_manager_exclusive_active());
+    ble_host_sim_advertising_failure(false,false);
+    ticks+=1001;bluetooth_manager_tick();
+    CHECK(!bluetooth_manager_exclusive_active()&&bluetooth_manager_ready());
+    CHECK(ble_advertiser_start(BleOwner::RemoteIdTest,data,sizeof(data),100,1000));
+    ticks+=1001;bluetooth_manager_tick();
+    CHECK(!bluetooth_manager_exclusive_active()&&bluetooth_manager_ready());
+    CHECK(ble_scan_add(first)&&ble_scan_add(second));
+    CHECK(!ble_inspect_begin(first,r.address,r.address_type));
+    ble_scan_remove(second);
+    CHECK(ble_inspect_begin(first,r.address,r.address_type));
+    CHECK(!ble_scan_active()&&ble_exclusive_owner()==BleOwner::GattExplorer);
+    CHECK(!ble_advertiser_start(BleOwner::RemoteIdTest,data,sizeof(data),100,1000));
+    ble_inspect_tick();CHECK(ble_inspect_status()==BleInspectStatus::Complete);
+    BleInspectLine row{};CHECK(ble_inspect_next(row)&&!strcmp(row.text,"SVC 0x180F"));
+    ble_inspect_tick();CHECK(!bluetooth_manager_exclusive_active()&&bluetooth_manager_ready());
+    ble_inspect_stop();CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    CHECK(bluetooth_manager_set_powered(false));
+    // Native-handle policy: an explicit authenticated fixture, not just host readiness.
+    CHECK(ble_stack_acquire());
+    CHECK(!ble_link_attach(7));
+    ble_host_sim_set_authenticated(7);
+    const auto token=ble_link_attach(7);CHECK(token&&!ble_link_attach(8));
+    ble_link_tick(ticks,false);CHECK(sim_link_request.handle==7&&sim_link_request.minimum==36);
+    ble_link_result(8,true,40,0);ble_link_tick(ticks,false);CHECK(ble_link_stats().pending);
+    ble_link_result(7,true,40,0);ble_link_tick(ticks,false);CHECK(ble_link_stats().applied==BleInterval::Normal);
+    CHECK(ble_link_activity(token,BleTraffic::Idle));ticks+=5001;
+    ble_link_tick(ticks,true);CHECK(sim_link_request.minimum==120&&sim_link_request.latency==2);
+    ble_host_sim_set_authenticated(0xffff);ble_link_tick(ticks,true);CHECK(!ble_link_active());
+    ble_stack_release();CHECK(!bluetooth_manager_powered());
+    // Actual shared Mouse state machine with fixture-only link events.
+    sim::hardware.mouse_connected=false;CHECK(mouse_hid_start());
+    CHECK(!ble_scan_add(first)&&!mouse_hid_is_connected());
+    mouse_hid_idle(true);mouse_hid_tick();mouse_hid_tick();mouse_hid_tick();
+    CHECK(mouse_hid_slow_advertising());
+    sim::hardware.mouse_connected=true;mouse_hid_tick();
+    CHECK(mouse_hid_is_connected()&&ble_host_connections()==1&&!mouse_hid_slow_advertising());
+    mouse_hid_click(1);ticks+=20;mouse_hid_tick();
+    sim::hardware.mouse_connected=false;mouse_hid_tick();mouse_hid_tick();
+    CHECK(!mouse_hid_is_connected()&&ble_host_connections()==0);
+    ble_host_sim_fail(false,false,true);mouse_hid_stop();CHECK(mouse_hid_is_stopping()&&bluetooth_manager_exclusive_active());
+    ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();mouse_hid_tick();
+    CHECK(!mouse_hid_is_running()&&!bluetooth_manager_powered()&&!bluetooth_manager_exclusive_active());
     return 0;
 }

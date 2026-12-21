@@ -3,6 +3,7 @@
 #include "radio_power.h"
 #include "ble_link_power.h"
 #include "bluetooth_manager.h"
+#include "ble_gatt_inspector.h"
 #include "wifi_manager.h"
 #include "wifi_creds.h"
 #include "wifi_beacon_manager.h"
@@ -407,6 +408,7 @@ void radio_control_tick(){
     const auto state=driver_state.load(std::memory_order_acquire);
     if(state==DriverState::Working)return;
     bluetooth_manager_tick();
+    ble_inspect_tick();
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);

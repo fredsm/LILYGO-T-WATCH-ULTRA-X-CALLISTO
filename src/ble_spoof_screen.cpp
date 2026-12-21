@@ -9,7 +9,6 @@
 #include "ble_test_profiles.h"
 #include "keyboard_manager.h"
 #include <LilyGoLib.h>
-#include <atomic>
 #include <cstdio>
 namespace {
 lv_obj_t *screen=nullptr,*status=nullptr,*run=nullptr,*config=nullptr,*slot_field=nullptr,*suffix_field=nullptr,*duration_field=nullptr,*interval_field=nullptr,*keyboard=nullptr,*config_hint=nullptr;
@@ -19,7 +18,7 @@ constexpr uint8_t durations[]={5,10,30};
 constexpr uint16_t intervals[]={500,1000,2000};
 bool owned=false,stopping=false;
 uint32_t started=0;
-std::atomic<int> phase{0}; // 0 idle, 1 configuring, 2 configured, 3 starting, 4 active, -1 failed
+constexpr auto owner=BleOwner::TestAdvertisement;
 // A deliberately recognizable non-connectable lab beacon. No third-party
 // manufacturer identifier, identity cloning, or flood mode.
 uint8_t payload[31]{};
@@ -35,63 +34,32 @@ void load_slot(){
     lv_label_set_text(config_hint,"Name always begins with TW-TEST");
 }
 void close_config(){watch_keyboard_hide(keyboard);lv_obj_add_flag(config,LV_OBJ_FLAG_HIDDEN);}
-#ifndef TWATCH_SIMULATOR
-void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
-    if(event==ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT&&phase.load()==1)
-        phase.store(p->adv_data_raw_cmpl.status==ESP_BT_STATUS_SUCCESS?2:-1);
-    if(event==ESP_GAP_BLE_ADV_START_COMPLETE_EVT&&phase.load()==3)
-        phase.store(p->adv_start_cmpl.status==ESP_BT_STATUS_SUCCESS?4:-1);
-}
-#endif
 void stop(){
-    if(!ble_legacy_advertising_available())return;
     if(!owned)return;
-    phase.store(0);esp_ble_gap_stop_advertising();ble_advertiser_release();stopping=ble_advertiser_active();owned=stopping;
+    stopping=!ble_exclusive_release(owner);
+    owned=ble_exclusive_owner()==owner;
 }
 void start(lv_event_t*){
-    if(owned){stop();lv_label_set_text(status,"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
+    if(owned){stop();lv_label_set_text(status,owned?"Stopping test...":"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
     if(!tool_policy_enabled("tool:ble-spoof/tests"))return;
-    if(!ble_legacy_advertising_available()){lv_label_set_text(status,"NimBLE migration pending");return;}
     ble_test_profile_get(selected,active_profile);
-    size_t bytes=ble_test_profile_payload(active_profile,payload,sizeof(payload));if(!bytes)return;
-    if(!ble_advertiser_acquire()){lv_label_set_text(status,"NimBLE migration pending");return;}
-    owned=true;stopping=false;started=millis();phase.store(1);
-#ifndef TWATCH_SIMULATOR
-    ble_gap_forward_set(gap);
-#endif
-    if(esp_ble_gap_config_adv_data_raw(payload,bytes)!=0)phase.store(-1);
-#ifdef TWATCH_SIMULATOR
-    else phase.store(2);
-#endif
-    lv_label_set_text(status,"Preparing test beacon...");
+    const size_t bytes=ble_test_profile_payload(active_profile,payload,sizeof(payload));
+    if(!bytes)return;
+    if(!ble_advertiser_start(owner,payload,bytes,active_profile.interval_ms,uint32_t(active_profile.duration_s)*1000)){
+        lv_label_set_text(status,"BLE busy or test start failed");return;
+    }
+    owned=true;stopping=false;started=millis();
+    lv_label_set_text(lv_obj_get_child(run,0),"STOP TEST");
 }
 void tick(lv_timer_t*){
-    if(!ble_legacy_advertising_available())return;
     if(!owned)return;
-    if(stopping){ble_advertiser_release();owned=ble_advertiser_active();stopping=owned;return;}
-    if(lv_screen_active()!=screen||millis()-started>=uint32_t(active_profile.duration_s)*1000){stop();if(status)lv_label_set_text(status,"Test stopped");if(run)lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
-    int p=phase.load();
-    if(p==2){
-        esp_ble_adv_params_t a={};a.adv_int_min=a.adv_int_max=uint16_t(active_profile.interval_ms*8/5);
-        a.adv_type=ADV_TYPE_NONCONN_IND;
-#ifdef TWATCH_SIMULATOR
-        a.own_addr_type=0;
-#else
-        a.own_addr_type=BLE_ADDR_TYPE_PUBLIC;
-#endif
-        a.channel_map=ADV_CHNL_ALL;a.adv_filter_policy=ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
-        phase.store(3);
-        if(esp_ble_gap_start_advertising(&a)!=0)phase.store(-1);
-#ifdef TWATCH_SIMULATOR
-        else phase.store(4);
-#endif
-    }else if(p==4){
-        char name[21];ble_test_profile_name(active_profile,name,sizeof(name));
-        lv_label_set_text_fmt(status,"%s | %lu s left",name,(unsigned long)(active_profile.duration_s-(millis()-started)/1000));
-        lv_label_set_text(lv_obj_get_child(run,0),"STOP TEST");
-    }else if(p<0||(p!=4&&millis()-started>4000)){
-        stop();lv_label_set_text(status,"Beacon start failed");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");
+    if(ble_exclusive_owner()!=owner){owned=stopping=false;lv_label_set_text(status,"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
+    if(stopping)return; // manager retries teardown independently of this screen
+    if(lv_screen_active()!=screen||!ble_advertiser_active(owner)||millis()-started>=uint32_t(active_profile.duration_s)*1000){
+        stop();lv_label_set_text(status,owned?"Stopping test...":"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;
     }
+    char name[21];ble_test_profile_name(active_profile,name,sizeof(name));
+    lv_label_set_text_fmt(status,"%s | %lu s left",name,(unsigned long)(active_profile.duration_s-(millis()-started)/1000));
 }
 lv_obj_t* btn(const char* s,int y,lv_event_cb_t cb,lv_obj_t* parent=nullptr){
     auto* b=lv_btn_create(parent?parent:screen);lv_obj_set_size(b,300,62);lv_obj_align(b,LV_ALIGN_TOP_MID,0,y);

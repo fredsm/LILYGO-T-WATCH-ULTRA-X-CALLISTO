@@ -6,7 +6,7 @@
 // WiFi analyze screen; a RIGHT swipe returns to it.
 //
 // Why RSSI buckets rather than channels: the BLE controller picks among the
-// three advertising channels (37/38/39) internally and the Bluedroid scan
+// three advertising channels (37/38/39) internally and the NimBLE scan
 // callback does not report which one received the packet, so a literal
 // "channel" chart is not observable. Bucketing unique devices by signal
 // strength gives the analogous "how crowded is the BT spectrum around me"

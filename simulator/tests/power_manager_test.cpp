@@ -599,13 +599,14 @@ int main() {
     CHECK(radio_power_status(bt).state==RadioPowerState::Active);
     CHECK(!radio_power_request(bt,RadioPowerAction::Suspend,RadioPowerReason::Idle));
     // Only an opted-in shared GATT lease may request connection parameters.
-    const uint8_t peer[]={2,1,2,3,4,5},other[]={2,1,2,3,4,6};
+    const uint16_t peer=1,other=2;
     CHECK(!ble_link_attach(peer));
     CHECK(ble_stack_acquire());
+    CHECK(!ble_link_attach(peer));ble_host_sim_set_authenticated(peer);
     const auto link_token=ble_link_attach(peer);
     CHECK(link_token && !ble_link_attach(other));
     radio_power_ble_tick(false);
-    CHECK(sim_link_request.min_int==36 && sim_link_request.max_int==48 && sim_link_request.timeout==500);
+    CHECK(sim_link_request.minimum==36 && sim_link_request.maximum==48 && sim_link_request.timeout==500);
     ble_link_result(other,true,40,0);radio_power_ble_tick(false);
     CHECK(ble_link_stats().pending);
     ble_link_result(peer,true,40,0);radio_power_ble_tick(false);
@@ -614,12 +615,12 @@ int main() {
     lv_tick_inc(5000);
     CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
     radio_power_ble_tick(true);
-    CHECK(sim_link_request.min_int==120 && sim_link_request.max_int==240 && sim_link_request.latency==2);
+    CHECK(sim_link_request.minimum==120 && sim_link_request.maximum==240 && sim_link_request.latency==2);
     ble_link_result(peer,true,150,2);radio_power_ble_tick(true);
     CHECK(ble_link_stats().applied==BleInterval::Saving);
     CHECK(ble_link_activity(link_token,BleTraffic::Transfer));
     radio_power_ble_tick(true);
-    CHECK(sim_link_request.min_int==12 && sim_link_request.max_int==24 && !sim_link_request.latency);
+    CHECK(sim_link_request.minimum==12 && sim_link_request.maximum==24 && !sim_link_request.latency);
     ble_link_result(peer,true,20,0);radio_power_ble_tick(true);
     CHECK(ble_link_stats().applied==BleInterval::Performance && !power_idle_allowed());
     CHECK(ble_link_activity(link_token,BleTraffic::Routine));
@@ -628,6 +629,7 @@ int main() {
     ble_stack_release();radio_power_ble_tick(false);
     CHECK(!ble_link_active() && !ble_link_activity(link_token,BleTraffic::Transfer));
     CHECK(ble_stack_acquire());
+    ble_host_sim_set_authenticated(other);
     const auto replacement=ble_link_attach(other);
     CHECK(replacement && replacement!=link_token);
     ble_link_detach(link_token);CHECK(ble_link_active());
@@ -635,11 +637,16 @@ int main() {
     CHECK(!ble_link_active());
     CHECK(bluetooth_manager_set_powered(false));
     sim::hardware.mouse_connected=false;
-    // Mouse's Bluedroid HID backend is fenced until its NimBLE migration.
-    CHECK(!mouse_hid_start() && !bluetooth_manager_exclusive_active());
-    CHECK(!mouse_hid_slow_advertising() && !mouse_hid_is_connected());
-    CHECK(ble_stack_acquire());ble_stack_release();
-    mouse_hid_stop();
+    CHECK(mouse_hid_start() && bluetooth_manager_exclusive_active());
+    radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle);lv_tick_inc(5000);
+    CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    mouse_hid_tick();mouse_hid_tick();mouse_hid_tick();
+    CHECK(mouse_hid_slow_advertising() && !ble_stack_acquire());
+    sim::hardware.mouse_connected=true;mouse_hid_tick();
+    CHECK(!radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(mouse_hid_is_connected() && !mouse_hid_slow_advertising());
+    CHECK(radio_power_status(bt).connected && !power_idle_allowed());
+    mouse_hid_stop();sim::hardware.mouse_connected=false;
     CHECK(!bluetooth_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Manual));
     power_tick(1900500);

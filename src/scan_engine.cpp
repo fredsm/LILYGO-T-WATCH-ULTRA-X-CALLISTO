@@ -18,7 +18,7 @@
 #include "counter_tail.h"
 #include <Arduino.h>
 #include <string.h>
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -86,19 +86,19 @@ static void wifi_cb(const WifiBeacon *b)
     push_hit(&h);
 }
 
-static void ble_cb(esp_ble_gap_cb_param_t *param)
+static void ble_cb(const BleAdvertisement *param)
 {
-    auto &res = param->scan_rst;
+    auto &res = *param;
     ScanHit h = {};
-    memcpy(h.mac, res.bda, 6);
+    memcpy(h.mac, res.address, 6);
     h.rssi = (int8_t)res.rssi;
     h.kind = SCAN_KIND_BLE;
     h.category = SCAN_CAT_NONE;
 
     // Pull the local name out of the advertisement (0x08 shortened / 0x09 full),
     // same walk the wardriver uses.
-    const uint8_t *adv       = res.ble_adv;
-    int            total_len = (int)res.adv_data_len + (int)res.scan_rsp_len;
+    const uint8_t *adv       = res.data;
+    int            total_len = res.length;
     if(total_len<0||total_len>int(sizeof(h.adv)))return;
     h.adv_len=uint8_t(total_len);memcpy(h.adv,adv,h.adv_len);
     for (int pos = 0; pos < total_len; ) {
@@ -119,20 +119,20 @@ static void ble_cb(esp_ble_gap_cb_param_t *param)
         pos += 1 + (int)seg_len;
     }
 
-    if (flock_check(res.bda, h.rssi, h.name, 'L'))
+    if (flock_check(res.address, h.rssi, h.name, 'L'))
         h.category = TR_CAT_FLOCK;
-    airtag_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len);
+    airtag_check(res.address, h.rssi, res.address_type, res.data, total_len);
     size_t find_my_len=0;
-    if (ble_find_my_data(res.ble_adv,total_len,find_my_len))
+    if (ble_find_my_data(res.data,total_len,find_my_len))
         h.category = TR_CAT_AIRTAG;
     // PURE classify — the Scanner must tag on the signature every time, not rely
     // on flipper_check's 5-min dedup (a recently-seen MAC would never get tagged).
-    if (flipper_classify(res.ble_adv, total_len))
+    if (flipper_classify(res.data, total_len))
         h.category = TR_CAT_FLIPPER;
-    skimmer_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len);
-    if (ble_serial_match(res.ble_adv,total_len))
+    skimmer_check(res.address, h.rssi, res.address_type, res.data, total_len);
+    if (ble_serial_match(res.data,total_len))
         h.category = TR_CAT_SKIMMER;
-    counter_tail_observe_ble(res.bda, h.rssi);
+    counter_tail_observe_ble(res.address, h.rssi);
 
     push_hit(&h);
 }

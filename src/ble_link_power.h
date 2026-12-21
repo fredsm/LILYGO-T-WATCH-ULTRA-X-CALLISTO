@@ -2,7 +2,8 @@
 #include <stdint.h>
 
 // Single UI-owned, authenticated peripheral connection. Its transport owns
-// the stack lease and must detach before releasing it or changing peers.
+// the stack lease and must detach before releasing it or changing peers. The caller
+// must authenticate its application session before opting in; the host also checks bonding/encryption.
 enum class BleTraffic : uint8_t { Idle, Routine, Transfer };
 enum class BleInterval : uint8_t { Unknown, Performance, Normal, Saving };
 struct BleTiming {
@@ -80,7 +81,7 @@ struct BleLinkPolicy {
     }
 };
 
-uint32_t ble_link_attach(const uint8_t peer[6]);
+uint32_t ble_link_attach(uint16_t handle);
 bool ble_link_activity(uint32_t token,BleTraffic traffic);
 void ble_link_detach(uint32_t token);
 void ble_link_reset();
@@ -92,4 +93,4 @@ void ble_link_tick(uint32_t now,bool saving);
 BleLinkStats ble_link_stats();
 const char* ble_interval_name(BleInterval profile);
 // BT callback only publishes a bounded completion. Never logs peer data.
-void ble_link_result(const uint8_t peer[6],bool ok,uint16_t interval,uint16_t latency);
+void ble_link_result(uint16_t handle,bool ok,uint16_t interval,uint16_t latency);

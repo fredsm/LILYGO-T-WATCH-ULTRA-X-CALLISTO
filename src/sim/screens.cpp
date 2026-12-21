@@ -1,3 +1,4 @@
+#include "../mouse_hid.h"
 #include "../shortcut_registry.h"
 #include "../network_access.h"
 #include <cstring>
@@ -162,7 +163,7 @@ void tick(){
     api_client_tick(check_schedule);
     diagnostics_scheduler_profile(policy.profile,grouped);
     if(maintenance.syncDue(millis(),policy,grouped,timezone_bg_urgent()))timezone_bg_tick();
-    assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();gps_track_reminder_tick();
+    assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();mouse_hid_tick();gps_track_reminder_tick();
     scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();
     if(nfc_screen_worker_ready())nfc_screen_worker();
     if(nfc_write_screen_worker_ready())nfc_write_screen_worker();

@@ -13,8 +13,15 @@
 #ifdef TWATCH_SIMULATOR
 namespace {
 bool ready=false, scanning=false, fail_start=false, fail_scan=false, fail_stop=false, stop_pending=false;
+bool adv=false,fail_adv_start=false,fail_adv_stop=false;
+uint32_t adv_started=0,adv_duration=0;
+unsigned sim_connections=0;
+uint16_t sim_authenticated=0xffff;
+BleIntervalSink interval_sink=nullptr;
 BleReportSink sink=nullptr;
 }
+BleIntervalRequest sim_link_request{};
+int sim_link_error=0;
 void ble_host_sim_fail(bool start,bool scan,bool stop){fail_start=start;fail_scan=scan;fail_stop=stop;}
 bool ble_host_start(BleReportSink cb){
     if(fail_start||stop_pending){radio_note_failure(RadioFailure::Driver,"NimBLE simulated start");return false;}
@@ -22,7 +29,7 @@ bool ble_host_start(BleReportSink cb){
 }
 bool ble_host_stop(){
     if(fail_stop){ready=false;stop_pending=true;radio_note_failure(RadioFailure::Driver,"NimBLE simulated stop");return false;}
-    ready=scanning=sim_ble_active=stop_pending=false;sink=nullptr;return true;
+    ready=scanning=sim_ble_active=stop_pending=adv=false;sink=nullptr;interval_sink=nullptr;sim_connections=0;sim_authenticated=0xffff;return true;
 }
 bool ble_host_ready(){return ready&&sim_ble_active;}
 bool ble_host_scan_start(){
@@ -35,6 +42,23 @@ bool ble_host_address(uint8_t a[6]){
     if(!ble_host_ready()||!a)return false;
     const uint8_t mac[]={2,0,0,0,0,1};memcpy(a,mac,6);return true;
 }
+uint8_t ble_host_address_type(){return BLE_ADDRESS_PUBLIC;}
+unsigned ble_host_connections(){return ble_host_ready()?sim_connections:0;}
+void ble_host_sim_set_connections(unsigned count){sim_connections=count;if(!count)sim_authenticated=0xffff;}
+void ble_host_sim_set_authenticated(uint16_t handle){sim_authenticated=handle;sim_connections=handle==0xffff?0:1;}
+void ble_host_sim_advertising_failure(bool start,bool stop){fail_adv_start=start;fail_adv_stop=stop;}
+bool ble_host_advertise(const uint8_t* data,uint8_t length,uint16_t,uint32_t duration){
+    if(!ble_host_ready()||fail_adv_start||!data||!length||adv)return false;
+    adv=true;adv_started=millis();adv_duration=duration;return true;
+}
+bool ble_host_advertising(){
+    if(adv&&millis()-adv_started>=adv_duration)adv=false;
+    return adv&&ble_host_ready();
+}
+bool ble_host_advertising_stop(){if(fail_adv_stop)return false;adv=false;return true;}
+void ble_host_interval_sink(BleIntervalSink cb){interval_sink=cb;}
+bool ble_host_link_authenticated(uint16_t handle){return ble_host_ready()&&handle!=0xffff&&handle==sim_authenticated;}
+bool ble_host_interval_update(const BleIntervalRequest& request){sim_link_request=request;return ble_host_link_authenticated(request.handle)&&!sim_link_error;}
 void ble_host_sim_report(const BleAdvertisement& r){if(ble_host_scanning()&&sink)sink(r);}
 void ble_host_sim_sample(){
     BleAdvertisement r{};r.address[0]=2;r.address[5]=1;r.rssi=-52;r.length=30;
@@ -57,14 +81,32 @@ namespace {
 constexpr uint32_t wait_ms=3000;
 std::atomic<bool> ready{false}, scanning{false}, stopping{false}, exited{true};
 std::atomic<uint8_t> own_type{0};
+std::atomic<unsigned> connections{0};
+std::atomic<BleIntervalSink> interval_sink{nullptr};
 BleReportSink sink=nullptr;
 bool hci_up=false, port_up=false, stop_sent=false, event_up=false;
+bool listener_up=false;
+struct ble_gap_event_listener monitor{};
 // Do not attach to a controller created by a second host.
 bool controller_owned=false;
 struct ble_hs_stop_listener stop_listener{};
 struct ble_npl_event stop_event{};
 
-void reset_cb(int){ready=false;scanning=false;}
+void reset_cb(int){ready=false;scanning=false;connections=0;}
+int monitor_cb(struct ble_gap_event* ev,void*){
+    if(ev->type==BLE_GAP_EVENT_CONNECT&&ev->connect.status==0)++connections;
+    else if(ev->type==BLE_GAP_EVENT_DISCONNECT){if(connections) --connections;}
+    else if(ev->type==BLE_GAP_EVENT_CONN_UPDATE){
+        auto cb=interval_sink.load();
+        if(cb){
+            struct ble_gap_conn_desc d{};
+            const auto handle=ev->conn_update.conn_handle;
+            const bool ok=ev->conn_update.status==0&&ble_gap_conn_find(handle,&d)==0;
+            cb(handle,ok,d.conn_itvl,d.conn_latency);
+        }
+    }
+    return 0;
+}
 void sync_cb(){
     uint8_t type=0;
     if(!stopping && ble_hs_util_ensure_addr(0)==0 && ble_hs_id_infer_auto(0,&type)==0){
@@ -121,7 +163,11 @@ bool ble_host_stop(){
             stop_sent=true;
             const int rc=ble_hs_stop(&stop_listener,stopped,nullptr);
             if(rc==BLE_HS_EALREADY)stopped(0,nullptr);
-            else if(rc!=0){checked(rc,"NimBLE host stop");return false;}
+            else if(rc!=0){
+                // The host may already have registered the stop listener.
+                // Do not register that same record again or force teardown.
+                checked(rc,"NimBLE host stop");return false;
+            }
         }
         if(!wait_for(exited)){
             radio_note_failure(RadioFailure::Driver,"NimBLE stop timeout");return false;
@@ -129,6 +175,7 @@ bool ble_host_stop(){
     }
     // Never free host memory while the host task is still using it.
     if(event_up){ble_npl_event_deinit(&stop_event);event_up=false;}
+    if(listener_up){ble_gap_event_listener_unregister(&monitor);listener_up=false;}
     if(port_up){
         if(!checked(esp_nimble_deinit(),"NimBLE host deinit"))return false;
         port_up=hci_up=false;
@@ -144,7 +191,7 @@ bool ble_host_stop(){
            !checked(esp_bt_controller_deinit(),"BLE controller deinit"))return false;
         controller_owned=false;
     }
-    sink=nullptr;stop_sent=false;stopping=false;
+    sink=nullptr;interval_sink=nullptr;connections=0;stop_sent=false;stopping=false;
     return esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
 }
 bool ble_host_start(BleReportSink cb){
@@ -174,6 +221,10 @@ bool ble_host_start(BleReportSink cb){
     }
     if(ok){
         ok=checked(esp_nimble_init(),"NimBLE host init");port_up=ok;
+    }
+    if(ok){
+        ok=checked(ble_gap_event_listener_register(&monitor,monitor_cb,nullptr),"NimBLE GAP monitor");
+        listener_up=ok;
     }
     if(ok){
         ble_hs_cfg.reset_cb=reset_cb;ble_hs_cfg.sync_cb=sync_cb;
@@ -223,5 +274,33 @@ bool ble_host_address(uint8_t a[6]){
     if(ble_hs_id_copy_addr(own_type.load()&1,raw,nullptr)!=0)return false;
     for(unsigned i=0;i<6;++i)a[i]=raw[5-i];
     return true;
+}
+uint8_t ble_host_address_type(){return own_type.load();}
+unsigned ble_host_connections(){return connections.load();}
+bool ble_host_advertise(const uint8_t* data,uint8_t length,uint16_t interval_ms,uint32_t duration_ms){
+    if(!ble_host_ready()||!data||!length||length>31||!duration_ms||ble_gap_adv_active())return false;
+    struct ble_gap_adv_params p{};
+    p.conn_mode=BLE_GAP_CONN_MODE_NON;p.disc_mode=BLE_GAP_DISC_MODE_NON;
+    p.itvl_min=p.itvl_max=uint16_t(uint32_t(interval_ms)*8/5);
+    return checked(ble_gap_adv_set_data(data,length),"NimBLE advertising data") &&
+        checked(ble_gap_adv_start(own_type,nullptr,duration_ms,&p,nullptr,nullptr),"NimBLE advertising start");
+}
+bool ble_host_advertising(){return ble_host_ready()&&ble_gap_adv_active();}
+bool ble_host_advertising_stop(){
+    if(!ble_host_ready())return false;
+    if(!ble_gap_adv_active())return true;
+    const int rc=ble_gap_adv_stop();
+    return rc==BLE_HS_EALREADY||checked(rc,"NimBLE advertising stop");
+}
+void ble_host_interval_sink(BleIntervalSink cb){interval_sink=cb;}
+bool ble_host_link_authenticated(uint16_t handle){
+    struct ble_gap_conn_desc desc{};
+    return ble_host_ready()&&ble_gap_conn_find(handle,&desc)==0&&desc.sec_state.encrypted&&desc.sec_state.bonded&&desc.sec_state.key_size>=16;
+}
+bool ble_host_interval_update(const BleIntervalRequest& r){
+    if(!ble_host_link_authenticated(r.handle))return false;
+    struct ble_gap_upd_params p{};
+    p.itvl_min=r.minimum;p.itvl_max=r.maximum;p.latency=r.latency;p.supervision_timeout=r.timeout;
+    return checked(ble_gap_update_params(r.handle,&p),"NimBLE connection parameters");
 }
 #endif

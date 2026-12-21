@@ -25,16 +25,14 @@
 #define FLAG_LE_GENERAL 0x02
 #define FLAG_BREDR_NOT  0x04
 
-// Raw scan hit posted from the BLE callback to the main task via a queue — the
-// SAME safe pattern airtag.cpp uses. No spinlock is taken in the callback (the
-// previous portENTER_CRITICAL there could deadlock the two cores), and all the
-// parsing / table work happens on the main task in bpa_drain().
+// Stage 1 dispatch is already on the UI owner. Keep the bounded observation
+// queue to defer table sorting and signature evaluation to bpa_drain().
 struct RawHit {
     uint8_t bda[6];
     int8_t  rssi;
     uint8_t addr_type;
     uint8_t evt_type;
-    uint8_t adv[62];
+    uint8_t adv[31];
     uint8_t adv_len;
 };
 
@@ -127,28 +125,28 @@ static void bpa_drain() {
         d->raw_len=h.adv_len;memcpy(d->raw,h.adv,h.adv_len);
         d->signature_mask=ble_builtin_matches(h.adv,h.adv_len);
         d->addr = classify_addr(h.addr_type, h.bda);
-        bool connectable = (h.evt_type == ESP_BLE_EVT_CONN_ADV ||
-                            h.evt_type == ESP_BLE_EVT_CONN_DIR_ADV);
+        bool connectable = (h.evt_type == BLE_EVENT_CONNECTABLE ||
+                            h.evt_type == BLE_EVENT_DIRECTED);
         parse_into(d, h.adv, h.adv_len, connectable);
         d->risk = compute_risk(d);
     }
 }
 
-// ---- BLE scan consumer (BT task): copy raw, post to queue, NOTHING else -----
-static void on_scan_result(esp_ble_gap_cb_param_t *param) {
+// ---- BLE scan consumer (UI owner): copy raw, post to queue, NOTHING else -----
+static void on_scan_result(const BleAdvertisement *param) {
     if (!s_running || !s_queue) return;
-    auto &res = param->scan_rst;
-    int total = (int)res.adv_data_len + (int)res.scan_rsp_len;
+    auto &res = *param;
+    int total = res.length;
     if (total < 0) total = 0;
-    if (total > 62) total = 62;
+    if (total > int(sizeof(res.data))) total = sizeof(res.data);
 
     RawHit h;
-    memcpy(h.bda, res.bda, 6);
+    memcpy(h.bda, res.address, 6);
     h.rssi      = (int8_t)res.rssi;
-    h.addr_type = (uint8_t)res.ble_addr_type;
-    h.evt_type  = (uint8_t)res.ble_evt_type;
+    h.addr_type = (uint8_t)res.address_type;
+    h.evt_type  = (uint8_t)res.event_type;
     h.adv_len   = (uint8_t)total;
-    if (total) memcpy(h.adv, res.ble_adv, total);
+    if (total) memcpy(h.adv, res.data, total);
     s_queue.send(h);   // drop if full — fine, we just miss a sighting
 }
 

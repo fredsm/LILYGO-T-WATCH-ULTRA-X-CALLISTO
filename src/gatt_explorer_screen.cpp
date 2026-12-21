@@ -7,177 +7,69 @@
 #include "gatt_explorer_screen.h"
 #include <LilyGoLib.h>
 #include "bluetooth_manager.h"
+#include "ble_gatt_inspector.h"
 #include <string.h>
 #include <stdio.h>
-#include "esp_gap_ble_api.h"
-#include "esp_gattc_api.h"
-#include "esp_gatt_defs.h"
-#include "esp_gatt_common_api.h"
 
 
-#define GX_APP_ID 0x13A8
-
-// ── scanned devices (connectable) ─────────────────────────────────────────────
-struct GxDev { esp_bd_addr_t bda; esp_ble_addr_type_t type; int8_t rssi; char name[22]; };
+struct GxDev {uint8_t bda[6],type;int8_t rssi;char name[22];};
 #define GX_MAX 16
 static GxDev s_dev[GX_MAX];
-static volatile int s_dev_n = 0;
-
-// ── enumeration output (filled on BT task, rendered on main) ──────────────────
+static int s_dev_n=0;
 #define GX_LINES 48
 static char s_line[GX_LINES][52];
-static volatile int  s_line_n = 0;
-static volatile bool s_enum_done = false;
-static volatile bool s_connecting = false;
-
-static esp_gatt_if_t s_if = ESP_GATT_IF_NONE;
-static bool s_reg = false;
-static uint16_t s_conn = 0;
-static volatile bool s_connected=false;
-
-static bool s_pending_scan = false;
-static bool s_policy_ble_owned=false;
-enum { VIEW_LIST, VIEW_ENUM };
-static int s_view = VIEW_LIST;
-
-static lv_obj_t *s_scr, *title_label, *info_label, *list_box;
-
-static void addline(const char *s) {
-    if (s_line_n >= GX_LINES) return;
-    strncpy(s_line[s_line_n], s, sizeof(s_line[0]) - 1);
-    s_line[s_line_n][sizeof(s_line[0]) - 1] = '\0';
-    s_line_n++;
-}
-static void uuid_str(const esp_bt_uuid_t &u, char *out, int sz) {
-    if (u.len == ESP_UUID_LEN_16)      snprintf(out, sz, "0x%04X", u.uuid.uuid16);
-    else if (u.len == ESP_UUID_LEN_32) snprintf(out, sz, "0x%08lX", (unsigned long)u.uuid.uuid32);
-    else {
-        char *p = out; int rem = sz;
-        for (int i = 15; i >= 0 && rem > 2; i--) { int w = snprintf(p, rem, "%02x", u.uuid.uuid128[i]); p += w; rem -= w; }
-    }
-}
-
-// ── GATT client callback (BT task) ────────────────────────────────────────────
-static void gx_cb(esp_gattc_cb_event_t ev, esp_gatt_if_t gi, esp_ble_gattc_cb_param_t *p)
+static int s_line_n=0,s_rendered=-1;
+static BleInspectStatus s_last_status=BleInspectStatus::Idle;
+static bool s_last_truncated=false;
+static bool s_pending_scan=false,s_policy_ble_owned=false;
+enum {VIEW_LIST,VIEW_ENUM};
+static int s_view=VIEW_LIST;
+static lv_obj_t *s_scr,*title_label,*info_label,*list_box;
+static void gx_scan_cb(const BleAdvertisement *param)
 {
-    switch (ev) {
-    case ESP_GATTC_REG_EVT:
-        if (p->reg.status == ESP_GATT_OK) { s_if = gi; s_reg = true; }
-        break;
-    case ESP_GATTC_OPEN_EVT:
-        if (p->open.status != ESP_GATT_OK) { addline("Connection failed"); s_enum_done = true; s_connecting=false; break; }
-        if(!s_connecting){esp_ble_gattc_close(gi,p->open.conn_id);break;}
-        s_connected=true;
-        s_conn = p->open.conn_id;
-        esp_ble_gattc_send_mtu_req(gi, s_conn);
-        break;
-    case ESP_GATTC_CFG_MTU_EVT:
-        esp_ble_gattc_search_service(gi, p->cfg_mtu.conn_id, nullptr);
-        break;
-    case ESP_GATTC_SEARCH_RES_EVT: {
-        char u[40], line[52];
-        uuid_str(p->search_res.srvc_id.uuid, u, sizeof(u));
-        snprintf(line, sizeof(line), "SVC %s", u);
-        addline(line);
-        // list characteristics of this service
-        uint16_t sh = p->search_res.start_handle, eh = p->search_res.end_handle;
-        uint16_t count = 0;
-        if (esp_ble_gattc_get_attr_count(gi, p->search_res.conn_id, ESP_GATT_DB_CHARACTERISTIC,
-                                         sh, eh, 0, &count) == ESP_GATT_OK && count) {
-            esp_gattc_char_elem_t elems[8];
-            uint16_t got = count > 8 ? 8 : count;
-            if (esp_ble_gattc_get_all_char(gi, p->search_res.conn_id, sh, eh, elems, &got, 0) == ESP_GATT_OK) {
-                for (int i = 0; i < got; i++) {
-                    char cu[40], cl[52];
-                    uuid_str(elems[i].uuid, cu, sizeof(cu));
-                    uint8_t pr = elems[i].properties;
-                    snprintf(cl, sizeof(cl), " %s %c%c%c", cu,
-                             (pr & ESP_GATT_CHAR_PROP_BIT_READ)   ? 'R' : '-',
-                             (pr & ESP_GATT_CHAR_PROP_BIT_WRITE)  ? 'W' : '-',
-                             (pr & ESP_GATT_CHAR_PROP_BIT_NOTIFY) ? 'N' : '-');
-                    addline(cl);
-                }
-            }
-        }
-        break;
-    }
-    case ESP_GATTC_SEARCH_CMPL_EVT:
-        esp_ble_gattc_close(gi, p->search_cmpl.conn_id);
-        s_enum_done = true;s_connecting=false;
-        break;
-    case ESP_GATTC_DISCONNECT_EVT:
-        s_enum_done = true;s_connected=false;s_connecting=false;
-        break;
-    default: break;
-    }
-}
-
-static void gx_begin() {
-    if (s_reg) return;
-    esp_ble_gattc_register_callback(gx_cb);
-    esp_ble_gattc_app_register(GX_APP_ID);
-    esp_ble_gatt_set_local_mtu(500);
-    for (int i = 0; i < 50 && !s_reg; i++) delay(10);
-}
-
-// ── scan consumer: collect connectable devices ────────────────────────────────
-static void gx_scan_cb(esp_ble_gap_cb_param_t *param)
-{
-    auto &r = param->scan_rst;
-    bool conn = (r.ble_evt_type == ESP_BLE_EVT_CONN_ADV || r.ble_evt_type == ESP_BLE_EVT_CONN_DIR_ADV);
-    if (!conn) return;
+    const auto &r=*param;
+    if(!r.connectable()||r.address_type>1)return;
     // extract name from adv (0x08/0x09)
     char name[22]; name[0] = '\0';
-    int total = (int)r.adv_data_len + (int)r.scan_rsp_len; if (total > 62) total = 62;
+    int total = int(r.length); if (total > int(sizeof(r.data))) total = sizeof(r.data);
     for (int pos = 0; pos + 1 < total; ) {
-        uint8_t seg = r.ble_adv[pos]; if (seg == 0 || pos + 1 + seg > total) break;
-        uint8_t t = r.ble_adv[pos + 1];
+        uint8_t seg = r.data[pos]; if (seg == 0 || pos + 1 + seg > total) break;
+        uint8_t t = r.data[pos + 1];
         if (t == 0x08 || t == 0x09) {
             int n = seg - 1; if (n > (int)sizeof(name) - 1) n = sizeof(name) - 1;
-            for (int i = 0; i < n; i++) { uint8_t c = r.ble_adv[pos + 2 + i]; name[i] = (c >= 0x20 && c < 0x7f) ? c : '.'; }
+            for (int i = 0; i < n; i++) { uint8_t c = r.data[pos + 2 + i]; name[i] = (c >= 0x20 && c < 0x7f) ? c : '.'; }
             name[n] = '\0';
         }
         pos += 1 + seg;
     }
     for (int i = 0; i < s_dev_n; i++)
-        if (memcmp(s_dev[i].bda, r.bda, 6) == 0) { if (r.rssi > s_dev[i].rssi) s_dev[i].rssi = r.rssi;
-            if (name[0] && s_dev[i].name[0] == '\0') strncpy(s_dev[i].name, name, sizeof(s_dev[i].name)-1); return; }
+        if (s_dev[i].type==r.address_type && memcmp(s_dev[i].bda, r.address, 6) == 0) { if (r.rssi > s_dev[i].rssi) s_dev[i].rssi = r.rssi;
+            if (name[0] && !strcmp(s_dev[i].name,"(no name)")) strncpy(s_dev[i].name, name, sizeof(s_dev[i].name)-1); return; }
     if (s_dev_n >= GX_MAX) return;
     GxDev &d = s_dev[s_dev_n];
-    memcpy(d.bda, r.bda, 6); d.type = r.ble_addr_type; d.rssi = (int8_t)r.rssi;
+    memcpy(d.bda, r.address, 6); d.type = r.address_type; d.rssi = (int8_t)r.rssi;
     strncpy(d.name, name[0] ? name : "(no name)", sizeof(d.name)-1); d.name[sizeof(d.name)-1] = '\0';
     s_dev_n++;
 }
 
 // ── connect + enumerate a chosen device (from a click) ────────────────────────
-static void start_enum(const GxDev &dev)
-{
-    ble_scan_remove(gx_scan_cb);
-    delay(40);
-    s_line_n = 0; s_enum_done = false; s_connecting = true;
-    s_view = VIEW_ENUM;
-    lv_label_set_text(title_label, "GATT");
-    lv_label_set_text(info_label, "Connecting and enumerating...");
-    gx_begin();
-    if(!s_reg){addline("GATT client unavailable");s_connecting=false;s_enum_done=true;return;}
-    esp_bd_addr_t a; memcpy(a, dev.bda, 6);
-    esp_ble_gattc_open(s_if, a, dev.type, true);
+static void start_enum(const GxDev& dev){
+    if(!ble_inspect_begin(gx_scan_cb,dev.bda,dev.type)){
+        lv_label_set_text(info_label,"BLE busy or discovery unavailable");return;
+    }
+    s_policy_ble_owned=false;s_line_n=0;s_rendered=-1;s_view=VIEW_ENUM;
+    lv_obj_clean(list_box);
+    lv_label_set_text(info_label,"Connecting and enumerating...");
 }
-
-static void on_dev_clicked(lv_event_t *e)
-{
-    int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx < 0 || idx >= s_dev_n) return;
-    if(!ble_legacy_gatt_available()){lv_label_set_text(info_label, "NimBLE GATT migration pending");return;}
-    start_enum(s_dev[idx]);
+static void on_dev_clicked(lv_event_t *e){
+    int idx=(int)(intptr_t)lv_event_get_user_data(e);
+    if(idx>=0&&idx<s_dev_n)start_enum(s_dev[idx]);
 }
-
-// ── rendering ─────────────────────────────────────────────────────────────────
 static void build_device_list()
 {
     lv_obj_clean(list_box);
     uint32_t nsel = s_dev_n;
-    char info[48]; snprintf(info, sizeof(info), "%d devices - GATT migration pending", (int)nsel);
+    char info[48]; snprintf(info, sizeof(info), "%d devices - select to inspect", (int)nsel);
     lv_label_set_text(info_label, info);
     if (s_dev_n == 0) {
         lv_obj_t *l = lv_label_create(list_box);
@@ -217,64 +109,53 @@ static void build_device_list()
     }
 }
 
-static void build_enum_list()
-{
+static void build_enum_list(){
+    BleInspectLine line{};
+    while(s_line_n<GX_LINES&&ble_inspect_next(line)){
+        memcpy(s_line[s_line_n++],line.text,sizeof(line.text));
+    }
+    const auto state=ble_inspect_status();
+    const bool limited=ble_inspect_truncated();
+    if(s_rendered==s_line_n&&s_last_status==state&&s_last_truncated==limited)return;
+    s_rendered=s_line_n;s_last_status=state;s_last_truncated=limited;
+    lv_label_set_text(info_label,state==BleInspectStatus::Complete?
+        (limited?"Enumeration complete (limited)":"Enumeration complete (Back to devices)"):
+        state==BleInspectStatus::Failed?"Discovery failed or timed out":
+        state==BleInspectStatus::Cancelled?"Cancelled":"Connecting and enumerating...");
     lv_obj_clean(list_box);
-    lv_label_set_text(info_label, s_enum_done ? "Enumeration complete (Back to devices)"
-                                              : "Connecting and enumerating...");
-    int n = s_line_n;
-    for (int i = 0; i < n; i++) {
-        bool svc = strncmp(s_line[i], "SVC", 3) == 0;
-        lv_obj_t *l = lv_label_create(list_box);
-        lv_obj_set_style_text_font(l, svc ? &lv_font_montserrat_16 : &lv_font_montserrat_14, LV_PART_MAIN);
-        lv_obj_set_style_text_color(l, svc ? lv_color_make(0xaa,0x55,0xff) : lv_color_make(0xdd,0xdd,0xdd), LV_PART_MAIN);
-        lv_label_set_text(l, s_line[i]);
+    for(int i=0;i<s_line_n;++i){
+        bool svc=strncmp(s_line[i],"SVC",3)==0;
+        lv_obj_t* l=lv_label_create(list_box);
+        lv_obj_set_style_text_font(l,svc?&lv_font_montserrat_16:&lv_font_montserrat_14,LV_PART_MAIN);
+        lv_obj_set_style_text_color(l,svc?lv_color_hex(0xaa55ff):lv_color_hex(0xdddddd),LV_PART_MAIN);
+        lv_label_set_text(l,s_line[i]);
     }
 }
+static void on_refresh(lv_timer_t*){
 
-static void on_refresh(lv_timer_t *)
-{
-    if (lv_scr_act() != s_scr) return;
-    if (s_view == VIEW_LIST) {
-        if (s_pending_scan) {
-            s_pending_scan=false;
-            if(s_policy_ble_owned||ble_stack_acquire()){
-                s_policy_ble_owned=true;
-                if(!ble_scan_add(gx_scan_cb)){ble_stack_release();s_policy_ble_owned=false;}
-            }
+    if(lv_scr_act()!=s_scr)return;
+    if(s_view==VIEW_LIST){
+        if(s_pending_scan){
+            if(ble_exclusive_owner()==BleOwner::GattExplorer)return;
+            s_pending_scan=false;s_policy_ble_owned=ble_scan_add(gx_scan_cb);
         }
         build_device_list();
-    } else {
-        build_enum_list();
-    }
+    }else build_enum_list();
 }
-
-void gatt_explorer_screen_stop()
-{
-    s_pending_scan=false;s_connecting=false;
-    ble_scan_remove(gx_scan_cb);
-    if(ble_legacy_gatt_available()){
-        if(s_connected){esp_ble_gattc_close(s_if,s_conn);s_connected=false;}
-        if(s_reg){esp_ble_gattc_app_unregister(s_if);s_reg=false;s_if=ESP_GATT_IF_NONE;}
-    }
-    if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
+void gatt_explorer_screen_stop(){
+    s_pending_scan=false;
+    ble_scan_remove(gx_scan_cb);s_policy_ble_owned=false;
+    ble_inspect_stop();
 }
-
-bool gatt_explorer_screen_back()
-{
+bool gatt_explorer_screen_back(){
     if(!gatt_explorer_screen_is_active())return false;
-    if (s_view == VIEW_ENUM) {          // back to the device list, resume scan
-        gatt_explorer_screen_stop();
-        s_view = VIEW_LIST;
-        lv_label_set_text(title_label, "GATT");
-        if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);}
-        return true;
+    if(s_view==VIEW_ENUM){
+        gatt_explorer_screen_stop();s_view=VIEW_LIST;s_pending_scan=true;return true;
     }
     gatt_explorer_screen_stop();
     if(!tool_folder_return("BLE Audit"))tools_screen_show();
     return true;
 }
-
 void gatt_explorer_screen_create()
 {
     s_scr = owned_screen_create("tool:ble-audit/gatt","gatt explorer");

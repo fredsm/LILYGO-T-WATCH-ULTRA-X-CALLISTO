@@ -82,7 +82,7 @@ int mifare_dict_total(){return 16;}
 bool mifare_dict_key(int s,uint8_t* type,uint8_t key[6]){if(!card||s!=0)return false;*type=0;std::memset(key,0xff,6);return true;}
 static RadioSelection scan_mock_selection;
 void scan_engine_start(const RadioSelection& selection){
-    if(!tool_policy_enabled("Scanner")||scanner)return;scanner=scan_radio_start(selection,[](const WifiBeacon*){},[](esp_ble_gap_cb_param_t*){},ScanRadioClient::Scanner);if(scanner){scan_mock_selection=selection;devices=int(selection.wifi)+int(selection.ble);}}
+    if(!tool_policy_enabled("Scanner")||scanner)return;scanner=scan_radio_start(selection,[](const WifiBeacon*){},[](const BleAdvertisement*){},ScanRadioClient::Scanner);if(scanner){scan_mock_selection=selection;devices=int(selection.wifi)+int(selection.ble);}}
 void scan_engine_stop(){if(scanner){scan_radio_stop();scanner=scan_radio_owned(ScanRadioClient::Scanner);}}
 bool scan_engine_running(){return scanner;}
 void scan_engine_tick(){if(scanner)scanner=scan_radio_owned(ScanRadioClient::Scanner);}

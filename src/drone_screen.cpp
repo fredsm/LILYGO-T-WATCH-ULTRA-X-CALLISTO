@@ -9,7 +9,7 @@
 #include "bluetooth_manager.h"
 #include <string.h>
 #include <stdio.h>
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 
 
 // ── Open Drone ID (ASTM F3411) BLE decode ─────────────────────────────────────
@@ -69,24 +69,24 @@ static bool odid_parse(const uint8_t *adv, int len, char *id_out, int id_sz, uin
     return true;
 }
 
-static void dr_scan_cb(esp_ble_gap_cb_param_t *param)
+static void dr_scan_cb(const BleAdvertisement *param)
 {
-    auto &r = param->scan_rst;
-    int total = (int)r.adv_data_len + (int)r.scan_rsp_len;
-    if (total > 62) total = 62;
+    auto &r = *param;
+    int total = r.length;
+    if (total > int(sizeof(r.data))) total = sizeof(r.data);
     char id[24]; uint8_t ut;
-    if (!odid_parse(r.ble_adv, total, id, sizeof(id), &ut)) return;
+    if (!odid_parse(r.data, total, id, sizeof(id), &ut)) return;
 
     uint32_t now = millis();
     for (int i = 0; i < s_dr_n; i++)
-        if (memcmp(s_dr[i].mac, r.bda, 6) == 0) {
+        if (memcmp(s_dr[i].mac, r.address, 6) == 0) {
             s_dr[i].rssi = (int8_t)r.rssi; s_dr[i].last_ms = now;
             if (id[0] && !s_dr[i].have_id) { strncpy(s_dr[i].id, id, sizeof(s_dr[i].id)-1); s_dr[i].have_id = true; s_dr[i].uatype = ut; }
             return;
         }
     if (s_dr_n >= DR_MAX) return;
     Drone &d = s_dr[s_dr_n];
-    memcpy(d.mac, r.bda, 6);
+    memcpy(d.mac, r.address, 6);
     d.rssi = (int8_t)r.rssi; d.last_ms = now;
     d.have_id = id[0] != '\0';
     d.uatype = ut;

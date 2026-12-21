@@ -15,6 +15,9 @@ constexpr unsigned capacity=4, queue_capacity=64, dispatch_budget=16;
 ble_scan_cb_t consumers[capacity]{};
 std::atomic<int> count{0},holds{0};
 std::atomic<bool> manual{false};
+std::atomic<BleOwner> exclusive{BleOwner::None};
+bool exclusive_closing=false;
+uint32_t exclusive_retry_at=0;
 std::atomic<uint32_t> epoch{0},generation{0};
 struct PendingReport {BleAdvertisement report;uint32_t generation,observed_ms;};
 ToolQueue<PendingReport> reports;
@@ -22,7 +25,8 @@ std::atomic<uint32_t> accepted{0},dropped{0},delivered{0},scan_starts{0},scan_fa
 uint32_t retry_at=0;
 unsigned retry_count=0;
 uint32_t stop_retry_at=0;
-int users(){return count+holds+(manual?1:0);}
+int users(){return count+holds+(manual?1:0)+(exclusive!=BleOwner::None?1:0);}
+bool is_advertiser(BleOwner owner){return owner==BleOwner::TestAdvertisement||owner==BleOwner::RemoteIdTest;}
 void receive(const BleAdvertisement& report){
     if(!count || !radio_mode_allows(RadioKind::Bluetooth))return;
     const PendingReport entry{report,generation.load(),millis()};
@@ -94,7 +98,8 @@ void clear_claims(){
 }
 }
 
-bool bluetooth_manager_exclusive_active(){return false;}
+bool bluetooth_manager_exclusive_active(){return exclusive!=BleOwner::None;}
+BleOwner ble_exclusive_owner(){return exclusive.load();}
 bool bluetooth_manager_manual_powered(){return manual;}
 bool bluetooth_manager_powered(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 bool bluetooth_manager_ready(){return ble_host_ready();}
@@ -128,6 +133,7 @@ bool bluetooth_manager_release_manual(){
 bool ble_scan_add(ble_scan_cb_t cb){
     RadioTransition lock;
     if(!lock||!cb||!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended)return false;
+    if(bluetooth_manager_exclusive_active()){radio_note_failure(RadioFailure::Busy,"BLE exclusive owner");return false;}
     for(int i=0;i<count;++i)if(consumers[i]==cb)return true;
     if(count>=int(capacity))return false;
     const bool first=count==0;
@@ -176,7 +182,7 @@ int ble_stack_user_count(){return holds;}
 uint32_t ble_stack_epoch(){return epoch;}
 bool ble_stack_acquire(){
     RadioTransition lock;
-    if(!lock||!stack_up())return false;
+    if(!lock||bluetooth_manager_exclusive_active()||!stack_up())return false;
     ++holds;return true;
 }
 void ble_stack_release(){
@@ -185,19 +191,64 @@ void ble_stack_release(){
     if(--holds==0)++epoch;
     if(!users()&&radio_mode_allows(RadioKind::Bluetooth))stop_stack();
 }
-// The old private GAP/GATTS and advertising clients must not initialize a
-// second host or register Bluedroid callbacks. Re-enable through NimBLE
-// ownership in their respective migration stages.
-bool ble_exclusive_acquire(){radio_note_failure(RadioFailure::Driver,"NimBLE Mouse migration pending");return false;}
-bool ble_exclusive_release(){return true;}
-bool ble_advertiser_acquire(){radio_note_failure(RadioFailure::Driver,"NimBLE advertiser migration pending");return false;}
-void ble_advertiser_release(){}
-bool ble_advertiser_active(){return false;}
-void ble_gap_forward_set(ble_gap_forward_t){}
+bool ble_exclusive_acquire(BleOwner owner){
+    RadioTransition lock;
+    if(!lock||owner==BleOwner::None)return false;
+    if(exclusive!=BleOwner::None||count||holds){
+        radio_note_failure(RadioFailure::Busy,"BLE already owned");return false;
+    }
+    if(!stack_up())return false;
+    if(!ble_host_scan_stop() || ble_host_connections() || ble_host_advertising()){
+        radio_note_failure(RadioFailure::Busy,"BLE host still in use");
+        if(!manual)stop_stack();
+        return false;
+    }
+    exclusive=owner;exclusive_closing=false;return true;
+}
+bool ble_scan_promote(ble_scan_cb_t scanner,BleOwner owner){
+    RadioTransition lock;
+    if(!lock||!scanner||owner!=BleOwner::GattExplorer||
+       !radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended)return false;
+    if(exclusive!=BleOwner::None||count!=1||consumers[0]!=scanner||holds){
+        radio_note_failure(RadioFailure::Busy,"BLE other scan owner");return false;
+    }
+    if(!ble_host_ready()||!ble_host_scan_stop())return false;
+    exclusive=owner;exclusive_closing=false;count=0;consumers[0]=nullptr;
+    invalidate();reports.close();retry_count=0;
+    return true;
+}
+bool ble_exclusive_release(BleOwner owner){
+    RadioTransition lock;if(!lock)return false;
+    if(owner==BleOwner::None||exclusive!=owner)return exclusive==BleOwner::None;
+    exclusive_closing=true;exclusive_retry_at=millis()+1000;
+    const bool restore_manual=manual&&radio_mode_allows(RadioKind::Bluetooth)&&!radio_manager_stats().suspended;
+    if(is_advertiser(owner)&&restore_manual&&ble_host_ready()){
+        if(!ble_host_advertising_stop())return false;
+        exclusive=BleOwner::None;exclusive_closing=false;return true;
+    }
+    // Connection owners may have in-flight callbacks or service definitions.
+    // Stop the host cooperatively before releasing their ownership.
+    if(bluetooth_manager_powered()&&!stop_stack())return false;
+    exclusive=BleOwner::None;exclusive_closing=false;manual=false;++epoch;
+    if(restore_manual)manual=stack_up();
+    return true;
+}
+bool ble_advertiser_start(BleOwner owner,const uint8_t* data,uint8_t length,
+                          uint16_t interval_ms,uint32_t duration_ms){
+    RadioTransition lock;
+    if(!lock||!is_advertiser(owner)||!data||!length||length>31||
+       interval_ms<100||interval_ms>2000||!duration_ms||duration_ms>30000)return false;
+    if(!ble_exclusive_acquire(owner))return false;
+    if(ble_host_advertise(data,length,interval_ms,duration_ms))return true;
+    ble_exclusive_release(owner);return false;
+}
+bool ble_advertiser_active(BleOwner owner){return is_advertiser(owner)&&exclusive==owner&&ble_host_advertising();}
+bool ble_advertiser_active(){return is_advertiser(exclusive.load());}
 bool bluetooth_manager_shutdown(){
     RadioTransition lock;if(!lock)return false;
     clear_claims();
-    return !bluetooth_manager_powered()||stop_stack();
+    if(bluetooth_manager_powered()&&!stop_stack())return false;
+    exclusive=BleOwner::None;exclusive_closing=false;return true;
 }
 void bluetooth_manager_drain(){
     RadioTransition lock;if(!lock||radio_mode(RadioKind::Bluetooth)!=RadioMode::Off)return;
@@ -205,6 +256,18 @@ void bluetooth_manager_drain(){
 }
 BleScanStats ble_scan_stats(){return {accepted.load(),dropped.load(),delivered.load(),scan_starts.load(),scan_failures.load(),expired.load()};}
 void bluetooth_manager_tick(){
+    // Cleanup cannot depend on the tool remaining visible or the radio
+    // permission still being On/Auto. Keep a failed teardown owned.
+    if(bluetooth_manager_exclusive_active()){
+        RadioTransition lock;
+        if(lock){
+            const auto owner=exclusive.load();
+            if(exclusive_closing&&int32_t(millis()-exclusive_retry_at)>=0)
+                ble_exclusive_release(owner);
+            else if(!exclusive_closing&&is_advertiser(owner)&&!ble_host_advertising())
+                ble_exclusive_release(owner);
+        }
+    }
     if((!count&&!ble_host_scanning())||!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended)return;
     RadioTransition lock;if(!lock)return;
     if(!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended)return;
@@ -224,20 +287,9 @@ void bluetooth_manager_tick(){
         if(uint32_t(millis()-pending.observed_ms)>1000){++expired;continue;}
         const auto& r=pending.report;
         if(r.length>sizeof(r.data))continue;
-        // Temporary adapter: data-only Bluedroid-compatible scan record.
-        // No Bluedroid GAP callback or driver call is used here.
-        esp_ble_gap_cb_param_t p{};
-        p.scan_rst.search_evt=ESP_GAP_SEARCH_INQ_RES_EVT;
-        memcpy(p.scan_rst.bda,r.address,6);
-        p.scan_rst.rssi=r.rssi;
-        p.scan_rst.ble_addr_type=static_cast<decltype(p.scan_rst.ble_addr_type)>(r.address_type);
-        p.scan_rst.ble_evt_type=static_cast<decltype(p.scan_rst.ble_evt_type)>(r.event_type);
-        if(r.event_type==4)p.scan_rst.scan_rsp_len=r.length;
-        else p.scan_rst.adv_data_len=r.length;
-        memcpy(p.scan_rst.ble_adv,r.data,r.length);
         const uint32_t current=generation;
         for(int i=0;i<count&&current==generation;++i){
-            if(consumers[i])consumers[i](&p);
+            if(consumers[i])consumers[i](&r);
         }
         ++delivered;
     }

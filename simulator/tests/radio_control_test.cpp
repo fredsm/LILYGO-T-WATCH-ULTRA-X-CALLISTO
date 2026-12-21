@@ -31,7 +31,7 @@
 namespace {
 std::array<uint16_t,410*32> buffer{};
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
-void scan(esp_ble_gap_cb_param_t*){}
+void scan(const BleAdvertisement*){}
 void pump(){lv_tick_inc(600);sim::tick();}
 bool set_mode(RadioKind k,RadioMode m){
     if(!radio_control_set_mode(k,m))return false;

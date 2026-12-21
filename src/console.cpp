@@ -3,7 +3,6 @@
 #include "mic_rec.h"
 #include "weather.h"
 #include "webpanel.h"
-#include "tracker_ring.h"
 #include "bluetooth_manager.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -34,18 +33,8 @@ static bool gps_ok()
 
 static void cmd_ring(String &o)
 {
-    if(!ble_legacy_gatt_available()){o="NimBLE GATT migration pending\n";return;}
-    o += "scanning + ringing nearest tracker (see [RING] log)...\n";
-    Serial.print(o);            // flush the notice before the ~14 s blocking op
-    int r = tracker_ring_run();
-    switch (r) {
-        case TR_RING_APPLE:     o = "RESULT: Apple tracker SOUNDED (0xAF)\n"; break;
-        case TR_RING_KEYFINDER: o = "RESULT: keyfinder SOUNDED (0x02)\n";     break;
-        case TR_RING_NO_SOUND:  o = "RESULT: connected, no sound service\n";  break;
-        default:                o = "RESULT: no ring (move closer / not separated)\n"; break;
-    }
+    o="Automatic nearest-tracker ring is unavailable. Use an owner-authorized target workflow.\n";
 }
-
 static void cmd_help(String &o)
 {
     o += "commands:\n"
@@ -65,7 +54,7 @@ static void cmd_help(String &o)
          "  recs                 list /Recordings\n"
          "  bright <0-255>       screen brightness\n"
          "  buzz                 test the haptic\n"
-         "  ring                 scan + make nearest AirTag/keyfinder sound\n"
+         "  ring                 unavailable (requires explicit target)\n"
          "  panel off            stop web panel\n"
          "  reboot               restart the watch\n";
 }

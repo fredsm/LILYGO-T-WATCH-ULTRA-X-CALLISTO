@@ -24,6 +24,6 @@ bool pingsweep_results_match_current_network(){return devices&&WiFi.status()==WL
 const PingDevice* pingsweep_device(int i){static PingDevice d={0xc000020a,2,{},false,"SIM host",PNAME_PTR};return i==0&&devices?&d:nullptr;}
 bool hostresolve_is_running(){return false;}
 void hostresolve_get_stats(HostResolveStats* p){*p={};}
-bool phone_link_connected(){return false;}
+
 void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}

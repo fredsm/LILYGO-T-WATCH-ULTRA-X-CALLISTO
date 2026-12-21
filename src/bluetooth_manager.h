@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#include "esp_gap_ble_api.h" // Temporary, data-only legacy scan adapter.
+#include "ble_nimble_host.h"
 
 // Single NimBLE host, independent manual and tool claims. The controller
 // remains powered until all owners release it. Auto never evicts a live owner.
@@ -17,7 +17,7 @@ void bluetooth_manager_drain();   // Off policy only.
 bool bluetooth_manager_shutdown(); // Suspended shutdown lifecycle.
 void bluetooth_manager_tick();    // UI task, bounded scan dispatch.
 
-typedef void (*ble_scan_cb_t)(esp_ble_gap_cb_param_t *param);
+typedef void (*ble_scan_cb_t)(const BleAdvertisement* report);
 // Up to four shared passive scan consumers; idempotent add/remove.
 // Reports are copied and delivered on the UI task, not the NimBLE host task.
 bool ble_scan_add(ble_scan_cb_t cb);
@@ -34,15 +34,15 @@ void ble_stack_release();
 int ble_stack_user_count();
 uint32_t ble_stack_epoch();
 
-// Migration fences. These legacy operations are intentionally unavailable
-// until their NimBLE implementations replace the Bluedroid clients.
-constexpr bool ble_legacy_gatt_available(){return false;}
-constexpr bool ble_legacy_advertising_available(){return false;}
-typedef void (*ble_gap_forward_t)(esp_gap_ble_cb_event_t event,
-                                  esp_ble_gap_cb_param_t *param);
-void ble_gap_forward_set(ble_gap_forward_t cb);
-bool ble_exclusive_acquire();
-bool ble_exclusive_release();
-bool ble_advertiser_acquire();
-void ble_advertiser_release();
+// Exclusive GAP/GATT procedures. A passive scan can be promoted only if it
+// is the sole scanner; never evict other owners. Connection owners recycle
+// their host on release so no stale GATT registrations or callbacks remain.
+enum class BleOwner : uint8_t { None, TestAdvertisement, RemoteIdTest, GattExplorer, Mouse };
+BleOwner ble_exclusive_owner();
+bool ble_exclusive_acquire(BleOwner owner);
+bool ble_scan_promote(ble_scan_cb_t sole_scanner,BleOwner owner);
+bool ble_exclusive_release(BleOwner owner);
+bool ble_advertiser_start(BleOwner owner,const uint8_t* data,uint8_t length,
+                          uint16_t interval_ms,uint32_t duration_ms);
+bool ble_advertiser_active(BleOwner owner);
 bool ble_advertiser_active();

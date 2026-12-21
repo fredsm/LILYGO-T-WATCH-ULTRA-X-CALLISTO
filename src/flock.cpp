@@ -4,7 +4,7 @@
 
 void clock_screen_get_local_time(struct tm *out);
 #include "bluetooth_manager.h"
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 #include "gps_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>

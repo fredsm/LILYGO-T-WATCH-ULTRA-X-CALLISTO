@@ -8,7 +8,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include <SD.h>
 #include "storage_text.h"
 #include <string.h>
-#include "esp_gap_ble_api.h"
+#include "ble_nimble_host.h"
 #include "freertos/queue.h"
 
 #define SKIMMER_NAME_MAX 33
@@ -110,7 +110,7 @@ void skimmer_bg_tick()
         t.tm_hour, t.tm_min, t.tm_sec);
     f.printf("\tMAC %02X:%02X:%02X:%02X:%02X:%02X (%s)",
         hit.mac[0], hit.mac[1], hit.mac[2], hit.mac[3], hit.mac[4], hit.mac[5],
-        hit.addr_type == BLE_ADDR_TYPE_RANDOM ? "RAND" : "PUB");
+        hit.addr_type == BLE_ADDRESS_RANDOM ? "RAND" : "PUB");
     f.print("\tSource BLE");
     f.printf("\tRSSI %d", hit.rssi);
     f.printf("\tName %s", hit.name);

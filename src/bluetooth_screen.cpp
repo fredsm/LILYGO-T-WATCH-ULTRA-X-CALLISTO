@@ -3,10 +3,10 @@
 #include "radio_manager.h"
 #include "bluetooth_screen.h"
 #include "bluetooth_manager.h"
-#include "phone_link.h"
+
 #include <LilyGoLib.h>
 #include <esp_bt.h>
-#include <esp_gap_ble_api.h>
+
 
 // Core Bluetooth radio screen shared by Tools and the radio navigation stack.
 // The Bluetooth Manager owns manual power independently of scan consumers.
@@ -29,7 +29,7 @@ static const char *bt_status_name()
     switch (esp_bt_controller_get_status()) {
     case ESP_BT_CONTROLLER_STATUS_IDLE:    return "Idle";
     case ESP_BT_CONTROLLER_STATUS_INITED:  return "Inited";
-    case ESP_BT_CONTROLLER_STATUS_ENABLED: return !bluetooth_manager_ready() ? "Host not ready" : ble_scan_confirmed() ? "Scanning" : "Enabled";
+    case ESP_BT_CONTROLLER_STATUS_ENABLED: return !bluetooth_manager_ready() ? "Host not ready" : ble_scan_confirmed() ? "Scanning" : ble_host_connections() ? "Connected" : ble_host_advertising() ? "Advertising" : "Enabled";
     default:                               return "?";
     }
 }
@@ -136,9 +136,8 @@ static void on_bt_update(lv_timer_t *)
     // that here rather than reading a runtime value that doesn't exist.
     lv_label_set_text(val_scan_type, ble_scan_confirmed() ? "Passive" : ble_scan_active() ? "Waiting" : "--");
 
-    // The only inbound surface is the Threat Radar phone link — show its
-    // GATT connection so the user can tell the companion app is attached.
-    lv_label_set_text(val_connections, phone_link_connected() ? "1" : "0");
+    snprintf(buf, sizeof(buf), "%u", ble_host_connections());
+    lv_label_set_text(val_connections, buf);
 }
 
 void bluetooth_screen_create()

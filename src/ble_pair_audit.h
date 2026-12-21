@@ -16,9 +16,8 @@
 //                       (keystroke-injection target if it accepts Just Works)
 //
 // It never connects and never initiates pairing, so it is safe to run near
-// devices you don't own. (A future v2 could add an opt-in active probe that
-// reads the peer's IO-capabilities / MITM flag, but that initiates pairing and
-// must be gated + coordinated with phone_link's use of the GAP-forward slot.)
+// devices you do not own. Any future active operation must use an explicit
+// selected device and a separate, exclusive authorized connection lease.
 // ---------------------------------------------------------------------------
 
 #define BPA_MAX_DEVICES 48
