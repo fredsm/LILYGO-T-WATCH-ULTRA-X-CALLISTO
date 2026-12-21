@@ -51,6 +51,10 @@ void ble_link_reset(){
     Guard guard;result={};
 }
 uint32_t ble_link_attach(const uint8_t peer[6]){
+#ifndef TWATCH_SIMULATOR
+    // No migrated connection transport yet; never call Bluedroid GAP.
+    if(!ble_legacy_gatt_available())return 0;
+#endif
     if(!peer || ble_link_active() || radio_control_driver_busy())return 0;
     RadioTransition lock;
     if(!lock || !radio_mode_allows(RadioKind::Bluetooth) || radio_manager_stats().suspended ||
@@ -75,6 +79,9 @@ void ble_link_result(const uint8_t peer[6],bool ok,uint16_t interval,uint16_t la
     result.interval=interval;result.latency=latency;
 }
 void ble_link_tick(uint32_t now,bool saving){
+#ifndef TWATCH_SIMULATOR
+    if(!ble_legacy_gatt_available())return;
+#endif
     if(!session)return;
     if(!ble_link_active() || radio_manager_stats().suspended){ble_link_reset();return;}
     if(radio_control_driver_busy())return;

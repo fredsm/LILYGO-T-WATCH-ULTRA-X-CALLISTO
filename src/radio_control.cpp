@@ -406,6 +406,7 @@ void radio_control_tick(){
 #endif
     const auto state=driver_state.load(std::memory_order_acquire);
     if(state==DriverState::Working)return;
+    bluetooth_manager_tick();
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);

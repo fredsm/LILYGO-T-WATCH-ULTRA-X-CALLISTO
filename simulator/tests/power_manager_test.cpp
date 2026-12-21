@@ -635,13 +635,10 @@ int main() {
     CHECK(!ble_link_active());
     CHECK(bluetooth_manager_set_powered(false));
     sim::hardware.mouse_connected=false;
-    CHECK(mouse_hid_start() && bluetooth_manager_exclusive_active());
-    CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
-    CHECK(mouse_hid_slow_advertising() && !ble_stack_acquire());
-    sim::hardware.mouse_connected=true;
-    CHECK(!radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
-    CHECK(mouse_hid_is_connected() && !mouse_hid_slow_advertising());
-    CHECK(radio_power_status(bt).connected && !power_idle_allowed());
+    // Mouse's Bluedroid HID backend is fenced until its NimBLE migration.
+    CHECK(!mouse_hid_start() && !bluetooth_manager_exclusive_active());
+    CHECK(!mouse_hid_slow_advertising() && !mouse_hid_is_connected());
+    CHECK(ble_stack_acquire());ble_stack_release();
     mouse_hid_stop();
     CHECK(!bluetooth_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Manual));

@@ -169,6 +169,7 @@ static void gattc_cb(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
 }
 
 void tracker_ring_begin() {
+    if(!ble_legacy_gatt_available())return;
     if (s_reg_done) return;
     esp_ble_gattc_register_callback(gattc_cb);
     esp_ble_gattc_app_register(TR_GATTC_APP_ID);
@@ -199,6 +200,7 @@ static int do_ring(const uint8_t bda[6], esp_ble_addr_type_t addr_type) {
 }
 
 int tracker_ring_fire(const uint8_t bda[6], esp_ble_addr_type_t addr_type) {
+    if (!ble_legacy_gatt_available()) return TR_RING_FAIL;
     if (!ble_stack_acquire()) return TR_RING_FAIL;
     tracker_ring_begin();
     esp_ble_gap_stop_scanning();
@@ -251,6 +253,7 @@ static void ring_collect(esp_ble_gap_cb_param_t *p) {
 }
 
 int tracker_ring_run() {
+    if (!ble_legacy_gatt_available()) return TR_RING_FAIL;
     if (!ble_stack_acquire()) { Serial.println("[RING] stack up failed"); return TR_RING_FAIL; }
     tracker_ring_begin();
 

@@ -24,7 +24,6 @@ extern "C" {
 #include <WiFi.h>
 #include "esp_wifi.h"
 #include "esp_bt.h"
-#include "esp_bt_main.h"
 
 // libesp_audio_front_end.a calls check_chip_config() at AFE create time to
 // warn if CPU/PSRAM/cache aren't set to the recommended values. It's defined

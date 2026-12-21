@@ -112,7 +112,9 @@ static void build_list()
         lv_obj_t *l = lv_label_create(list_box);
         lv_obj_set_style_text_font(l, &lv_font_montserrat_16, LV_PART_MAIN);
         lv_obj_set_style_text_color(l, lv_color_make(0x00,0x66,0x66), LV_PART_MAIN);
-        lv_label_set_text(l, "Scanning Remote ID...\nno drones broadcasting");
+        lv_label_set_text(l, !s_policy_ble_owned ? "BLE scan unavailable" :
+                          ble_scan_confirmed() ? "Scanning Remote ID...\nno drones broadcasting" :
+                          "Waiting for NimBLE scan");
         return;
     }
     for (int i = 0; i < n; i++) {
@@ -146,7 +148,13 @@ static void build_list()
 static void on_refresh(lv_timer_t *)
 {
     if (lv_scr_act() != s_scr) return;
-    if (s_pending_scan) { s_pending_scan = false; if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(dr_scan_cb);} }
+    if (s_pending_scan) {
+        s_pending_scan=false;
+        if(s_policy_ble_owned||ble_stack_acquire()){
+            s_policy_ble_owned=true;
+            if(!ble_scan_add(dr_scan_cb)){ble_stack_release();s_policy_ble_owned=false;}
+        }
+    }
     build_list();
 }
 

@@ -515,7 +515,7 @@ int main(){
  CHECK(click("HISTORY"));CHECK(label(lv_screen_active(),"CLEAR HISTORY"));
  bpa_stop();
  CHECK(open("ble_spoof"));CHECK(click("TEST PROFILES"));CHECK(click("SAVE & SELECT"));
- CHECK(click("START TEST"));pump(1000);CHECK(ble_spoof_test_running());CHECK(click("STOP TEST"));pump();CHECK(!ble_spoof_test_running());
+ CHECK(click("START TEST"));pump(1000);CHECK(!ble_spoof_test_running());CHECK(label(lv_screen_active(),"NimBLE migration pending"));
  CHECK(open("badusb"));CHECK(click("Type test line"));CHECK(click("RUN"));CHECK(badusb_is_running());pump(2500);CHECK(!badusb_is_running());CHECK(badusb_progress()==100);
  CHECK(open("nfc"));lv_obj_t* sw=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_dropdown_class))sw=o;}
  CHECK(sw);lv_dropdown_set_selected(sw,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -580,7 +580,7 @@ int main(){
  nfc_diagnostics_screen_show();CHECK(label(lv_screen_active(),"Last initialization: Succeeded")&&label(lv_screen_active(),"Operations (this boot)"));
  CHECK(click("Refresh")&&!nfc_reader_powered()&&nfc_health_stats().init_attempts==nfc_health.init_attempts);
  CHECK(open("nfc_memory"));CHECK(click("BEFORE"));pump();CHECK(click("AFTER"));pump();CHECK(click("Compare"));CHECK(label(lv_screen_active(),"0 changed pages"));CHECK(click("Save to SD"));pump();CHECK(SD.exists("/nfc_after.txt"));CHECK(click("Saved Captures"));CHECK(label(lv_screen_active(),"AFTER (saved)"));
- CHECK(open("gatt_explorer"));CHECK(click("no name"));pump();CHECK(label(lv_screen_active(),"SVC 0x180F"));
+ CHECK(open("gatt_explorer"));pump();pump();CHECK(click("no name"));pump();CHECK(label(lv_screen_active(),"GATT migration pending"));CHECK(!label(lv_screen_active(),"SVC 0x180F"));
  CHECK(open("map"));lv_image_header_t header{};CHECK(lv_image_decoder_get_info("A:/map/1/0/0.png",&header)==LV_RESULT_OK);CHECK(header.w==256&&header.h==256);
  WiFi.disconnect();WiFi.mode(WIFI_OFF);
  // Missing and public endpoint config fail closed: no audio/network work.

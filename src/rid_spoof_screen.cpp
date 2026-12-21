@@ -62,6 +62,7 @@ static void set_btn(bool on)
 
 static void on_btn(lv_event_t *)
 {
+    if(!ble_legacy_advertising_available()){lv_label_set_text(status_label,"NimBLE migration pending");return;}
     if (!s_have_stack) return;
     if (s_spoofing) { s_spoofing = false; esp_ble_gap_stop_advertising(); }
     else            { spoof_start(); }
@@ -72,13 +73,14 @@ static void on_refresh(lv_timer_t *)
 {
     if(s_releasing){ble_advertiser_release();s_releasing=ble_advertiser_active();if(s_releasing)return;}
     if (lv_scr_act() != s_scr) return;
-    if (s_pending_stack) { s_pending_stack = false; s_have_stack = ble_advertiser_acquire(); if(!s_have_stack)lv_label_set_text(status_label,"BLE busy"); }
+    if (s_pending_stack) { s_pending_stack = false; s_have_stack = ble_advertiser_acquire(); if(!s_have_stack)lv_label_set_text(status_label,"NimBLE migration pending"); }
 }
 
 void rid_spoof_screen_stop()
 {
     s_pending_stack=false;
     s_spoofing = false;
+    if(!ble_legacy_advertising_available())return;
     if(s_have_stack)esp_ble_gap_stop_advertising();
     if (s_have_stack) { ble_advertiser_release();s_releasing=ble_advertiser_active(); s_have_stack = false; }
 }

@@ -200,6 +200,9 @@ void finish_stop(){
 }
 bool mouse_hid_start(){
     if(!tool_policy_enabled("Mouse"))return false;
+    if(!ble_legacy_gatt_available()){
+        radio_note_failure(RadioFailure::Driver,"NimBLE Mouse migration pending");return false;
+    }
     if(active())return true;
     if(state!=Idle){radio_note_failure(RadioFailure::Busy,"Mouse stopping");return false;}
     radio_clear_failure();
@@ -233,6 +236,7 @@ bool mouse_hid_start(){
     return true; // queued, not yet discoverable
 }
 void mouse_hid_stop(){
+    if(!ble_legacy_gatt_available())return;
     if(state==Idle)return;
     state=Stopping;stopped_at=millis();
     esp_ble_gap_stop_advertising();
@@ -244,6 +248,7 @@ bool mouse_hid_slow_advertising(){return state==Ready && !connected && advertisi
 uint32_t mouse_hid_slow_entries(){return past_reductions+advertising.reductions;}
 uint32_t mouse_hid_power_failures(){return past_failures+advertising.failures;}
 void mouse_hid_tick(){
+    if(!ble_legacy_gatt_available())return;
     if(state==Ready){
         auto event=adv_event.exchange(BleAdvertising::NoEvent);
         if(connected)event=BleAdvertising::Linked;
@@ -277,6 +282,6 @@ bool mouse_hid_is_running(){return state!=Idle;}
 bool mouse_hid_is_starting(){return state==Starting;}
 bool mouse_hid_is_stopping(){return state==Stopping||state==Failed;}
 bool mouse_hid_is_connected(){return state==Ready && connected && encrypted && subscribed;}
-void mouse_hid_move(int dx,int dy){send_report(0,clamp8(dx),clamp8(dy),0);}
-void mouse_hid_scroll(int wheel){send_report(0,0,0,clamp8(wheel));}
-void mouse_hid_click(uint8_t buttons){send_report(buttons,0,0,0);delay(20);send_report(0,0,0,0);}
+void mouse_hid_move(int dx,int dy){if(ble_legacy_gatt_available())send_report(0,clamp8(dx),clamp8(dy),0);}
+void mouse_hid_scroll(int wheel){if(ble_legacy_gatt_available())send_report(0,0,0,clamp8(wheel));}
+void mouse_hid_click(uint8_t buttons){if(ble_legacy_gatt_available()){send_report(buttons,0,0,0);delay(20);send_report(0,0,0,0);}}

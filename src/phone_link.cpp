@@ -238,6 +238,7 @@ bool phone_link_start()
 
 void phone_link_stop()
 {
+    if(!ble_legacy_gatt_available())return;
     if (!s_active) return;
     s_active = false;
     if (s_advertising) esp_ble_gap_stop_advertising();
@@ -262,6 +263,7 @@ static void put_f32(uint8_t *p, float v)    { memcpy(p, &v, 4); }  // ESP32 is L
 
 void phone_link_bg_tick()
 {
+    if(!ble_legacy_gatt_available())return;
     if (!s_active) return;
 
     // Phone-requested wipe, applied here so the store is only ever touched

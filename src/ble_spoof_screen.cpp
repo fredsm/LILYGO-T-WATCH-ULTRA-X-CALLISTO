@@ -44,15 +44,17 @@ void gap(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
 }
 #endif
 void stop(){
+    if(!ble_legacy_advertising_available())return;
     if(!owned)return;
     phase.store(0);esp_ble_gap_stop_advertising();ble_advertiser_release();stopping=ble_advertiser_active();owned=stopping;
 }
 void start(lv_event_t*){
     if(owned){stop();lv_label_set_text(status,"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
     if(!tool_policy_enabled("tool:ble-spoof/tests"))return;
+    if(!ble_legacy_advertising_available()){lv_label_set_text(status,"NimBLE migration pending");return;}
     ble_test_profile_get(selected,active_profile);
     size_t bytes=ble_test_profile_payload(active_profile,payload,sizeof(payload));if(!bytes)return;
-    if(!ble_advertiser_acquire()){lv_label_set_text(status,"BLE busy: stop other BLE tools");return;}
+    if(!ble_advertiser_acquire()){lv_label_set_text(status,"NimBLE migration pending");return;}
     owned=true;stopping=false;started=millis();phase.store(1);
 #ifndef TWATCH_SIMULATOR
     ble_gap_forward_set(gap);
@@ -64,6 +66,7 @@ void start(lv_event_t*){
     lv_label_set_text(status,"Preparing test beacon...");
 }
 void tick(lv_timer_t*){
+    if(!ble_legacy_advertising_available())return;
     if(!owned)return;
     if(stopping){ble_advertiser_release();owned=ble_advertiser_active();stopping=owned;return;}
     if(lv_screen_active()!=screen||millis()-started>=uint32_t(active_profile.duration_s)*1000){stop();if(status)lv_label_set_text(status,"Test stopped");if(run)lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}

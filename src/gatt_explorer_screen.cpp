@@ -168,6 +168,7 @@ static void on_dev_clicked(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (idx < 0 || idx >= s_dev_n) return;
+    if(!ble_legacy_gatt_available()){lv_label_set_text(info_label, "NimBLE GATT migration pending");return;}
     start_enum(s_dev[idx]);
 }
 
@@ -176,13 +177,14 @@ static void build_device_list()
 {
     lv_obj_clean(list_box);
     uint32_t nsel = s_dev_n;
-    char info[24]; snprintf(info, sizeof(info), "%d devices - tap to select", (int)nsel);
+    char info[48]; snprintf(info, sizeof(info), "%d devices - GATT migration pending", (int)nsel);
     lv_label_set_text(info_label, info);
     if (s_dev_n == 0) {
         lv_obj_t *l = lv_label_create(list_box);
         lv_obj_set_style_text_color(l, lv_color_make(0x00,0x66,0x66), LV_PART_MAIN);
         lv_obj_set_style_text_font(l, &lv_font_montserrat_16, LV_PART_MAIN);
-        lv_label_set_text(l, "Scanning BLE...");
+        lv_label_set_text(l, !s_policy_ble_owned ? "BLE scan unavailable" :
+                          ble_scan_confirmed() ? "Scanning BLE..." : "Waiting for NimBLE scan");
         return;
     }
     static int idxbuf[GX_MAX];
@@ -234,7 +236,13 @@ static void on_refresh(lv_timer_t *)
 {
     if (lv_scr_act() != s_scr) return;
     if (s_view == VIEW_LIST) {
-        if (s_pending_scan) { s_pending_scan = false; if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);} }
+        if (s_pending_scan) {
+            s_pending_scan=false;
+            if(s_policy_ble_owned||ble_stack_acquire()){
+                s_policy_ble_owned=true;
+                if(!ble_scan_add(gx_scan_cb)){ble_stack_release();s_policy_ble_owned=false;}
+            }
+        }
         build_device_list();
     } else {
         build_enum_list();
@@ -245,8 +253,10 @@ void gatt_explorer_screen_stop()
 {
     s_pending_scan=false;s_connecting=false;
     ble_scan_remove(gx_scan_cb);
-    if(s_connected){esp_ble_gattc_close(s_if,s_conn);s_connected=false;}
-    if(s_reg){esp_ble_gattc_app_unregister(s_if);s_reg=false;s_if=ESP_GATT_IF_NONE;}
+    if(ble_legacy_gatt_available()){
+        if(s_connected){esp_ble_gattc_close(s_if,s_conn);s_connected=false;}
+        if(s_reg){esp_ble_gattc_app_unregister(s_if);s_reg=false;s_if=ESP_GATT_IF_NONE;}
+    }
     if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 

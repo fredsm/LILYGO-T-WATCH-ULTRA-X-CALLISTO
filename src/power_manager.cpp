@@ -100,7 +100,6 @@
 #include <freertos/semphr.h>
 #include <Wire.h>
 #include <esp_bt.h>
-#include <esp_bt_main.h>
 #include <esp_wifi.h>
 #include "onboarding.h"
 #include "mic_rec.h"
@@ -1167,12 +1166,7 @@ bool controllers_down(){
         if(esp_wifi_deinit()!=ESP_OK)return false;
     }
     if(esp_wifi_get_mode(&mode)==ESP_OK)return false;
-    if(esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_ENABLED && esp_bluedroid_disable()!=ESP_OK)return false;
-    if(esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_INITIALIZED && esp_bluedroid_deinit()!=ESP_OK)return false;
-    if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED && esp_bt_controller_disable()!=ESP_OK)return false;
-    if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_INITED && esp_bt_controller_deinit()!=ESP_OK)return false;
-    return esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE &&
-        esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_UNINITIALIZED;
+    return bluetooth_manager_shutdown();
 }
 #endif
 }

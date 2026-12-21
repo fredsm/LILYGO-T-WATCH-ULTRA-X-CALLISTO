@@ -1,3 +1,12 @@
+NimBLE-Arduino 2.5.1 (Apache-2.0)
+
+    Copyright 2020-2026 Ryan Powell and esp-nimble-cpp,
+    NimBLE-Arduino contributors; includes Apache Mynewt NimBLE and
+    Espressif transport code. See the upstream notices and Apache-2.0 text:
+    https://github.com/h2zero/NimBLE-Arduino/tree/2.5.1
+    https://github.com/h2zero/NimBLE-Arduino/blob/2.5.1/LICENSE
+    The Apache License, Version 2.0 is reproduced below.
+
 IDWallet PDF417 symbol-pattern table (from libzint, BSD-3-Clause)
 
     libzint - the open source barcode library

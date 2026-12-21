@@ -6,8 +6,6 @@
 #include "phone_link.h"
 #include <LilyGoLib.h>
 #include <esp_bt.h>
-#include <esp_bt_device.h>
-#include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 
 // Core Bluetooth radio screen shared by Tools and the radio navigation stack.
@@ -31,7 +29,7 @@ static const char *bt_status_name()
     switch (esp_bt_controller_get_status()) {
     case ESP_BT_CONTROLLER_STATUS_IDLE:    return "Idle";
     case ESP_BT_CONTROLLER_STATUS_INITED:  return "Inited";
-    case ESP_BT_CONTROLLER_STATUS_ENABLED: return ble_scan_active() ? "Scanning" : "Enabled";
+    case ESP_BT_CONTROLLER_STATUS_ENABLED: return !bluetooth_manager_ready() ? "Host not ready" : ble_scan_confirmed() ? "Scanning" : "Enabled";
     default:                               return "?";
     }
 }
@@ -80,7 +78,7 @@ static void make_data_row(lv_obj_t *parent, const char *field, lv_obj_t **val_ou
 static void on_bt_update(lv_timer_t *)
 {
     // Skip entirely when the screen isn't visible — none of the work
-    // below (esp_bt_controller_get_status + esp_bt_dev_get_address +
+    // below (esp_bt_controller_get_status + bluetooth_manager_address +
     // esp_ble_tx_power_get + ble_scan_consumer_count) is observable.
     // Toggle state re-syncs within 1 s of opening the screen.
     if (!bluetooth_screen_is_active()) return;
@@ -108,13 +106,12 @@ static void on_bt_update(lv_timer_t *)
     // ESP32-S3 supports BLE only — no Classic. Naming it explicitly here
     // (rather than "Bluetooth") is clearer for anyone trying to debug
     // pairing issues from a phone that's expecting Classic.
-    lv_label_set_text(val_mode,   "BLE");
+    lv_label_set_text(val_mode,   "NimBLE");
     lv_label_set_text(val_status, bt_status_name());
 
-    // MAC — only valid after Bluedroid is enabled. esp_bt_dev_get_address
-    // returns NULL otherwise, in which case we fall back to "--".
-    const uint8_t *mac = esp_bt_dev_get_address();
-    if (mac) {
+    // Address is available only after the NimBLE host has synchronized.
+    uint8_t mac[6]{};
+    if (bluetooth_manager_address(mac)) {
         char buf[24];
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -137,7 +134,7 @@ static void on_bt_update(lv_timer_t *)
 
     // The bluetooth_manager hard-codes passive scanning today; reflect
     // that here rather than reading a runtime value that doesn't exist.
-    lv_label_set_text(val_scan_type, ble_scan_active() ? "Passive" : "--");
+    lv_label_set_text(val_scan_type, ble_scan_confirmed() ? "Passive" : ble_scan_active() ? "Waiting" : "--");
 
     // The only inbound surface is the Threat Radar phone link — show its
     // GATT connection so the user can tell the companion app is attached.

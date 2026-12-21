@@ -28,7 +28,7 @@
     "Parcheggi? Premi per fissare\\nqui la posizione dell'auto.": "Parking? Tap to save\\nyour car's location here.",
     "GPS pronto": "GPS ready",
     "Attendo il fix GPS...": "Waiting for GPS fix...",
-    "  AGGIORNA": "  UPDATE",
+    "  AGGIORNA": "  Update to current location",
     "auto: %.5f, %.5f": "car: %.5f, %.5f",
     "Auto salvata · attendo il tuo fix GPS": "Car saved - waiting for GPS fix",
     "Segui la freccia": "Follow the arrow",

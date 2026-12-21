@@ -4,6 +4,7 @@
 #include "weather.h"
 #include "webpanel.h"
 #include "tracker_ring.h"
+#include "bluetooth_manager.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
 #include <SD.h>
@@ -33,6 +34,7 @@ static bool gps_ok()
 
 static void cmd_ring(String &o)
 {
+    if(!ble_legacy_gatt_available()){o="NimBLE GATT migration pending\n";return;}
     o += "scanning + ringing nearest tracker (see [RING] log)...\n";
     Serial.print(o);            // flush the notice before the ~14 s blocking op
     int r = tracker_ring_run();

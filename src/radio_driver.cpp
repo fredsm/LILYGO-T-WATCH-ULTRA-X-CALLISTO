@@ -5,7 +5,6 @@
 #include "memory_manager.h"
 #include <esp_wifi.h>
 #include <esp_bt.h>
-#include <esp_bt_main.h>
 #include <esp_timer.h>
 namespace {
 template<class F> esp_err_t guarded(RadioAction action,const char* stage,F call){
@@ -72,10 +71,6 @@ extern "C" esp_err_t __wrap_esp_bt_controller_init(esp_bt_controller_config_t* c
 WRAP1(esp_bt_controller_enable,BleUp,esp_bt_mode_t)
 WRAP0(esp_bt_controller_disable,BleDown)
 WRAP0(esp_bt_controller_deinit,BleDown)
-WRAP0(esp_bluedroid_init,BleUp)
-WRAP0(esp_bluedroid_enable,BleUp)
-WRAP0(esp_bluedroid_disable,BleDown)
-WRAP0(esp_bluedroid_deinit,BleDown)
 extern "C" esp_err_t __real_esp_wifi_set_config(wifi_interface_t,wifi_config_t*);
 extern "C" esp_err_t __wrap_esp_wifi_set_config(wifi_interface_t iface,wifi_config_t* cfg){
     return guarded(RadioAction::WifiChange,"esp_wifi_set_config",[&]{

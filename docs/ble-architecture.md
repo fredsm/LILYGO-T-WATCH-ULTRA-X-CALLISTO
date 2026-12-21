@@ -1,5 +1,80 @@
 # BLE architecture
 
+## Stage 1A–1C: NimBLE host checkpoint
+
+The existing `twatch_ultra` environment now pins NimBLE-Arduino 2.5.1.
+The rollback reference is `baseline/bluedriod-cutoff`; there is no dual-host
+or alternate Bluetooth build environment. `ble_nimble_host.cpp` owns the
+ESP32 controller/VHCI and native NimBLE host lifecycle. Startup requires
+host synchronization, and shutdown waits for the host stop acknowledgement
+and event-loop exit before freeing resources. A timeout retains controller
+ownership; it does not force deinitialization. NVS initialization errors
+fail closed without erasing settings. The 40 KiB contiguous internal heap
+guard, boot-risk breadcrumbs, radio transition lock, and Wi-Fi/BLE exclusion
+remain in force.
+
+The Bluetooth manager shares one passive scan among up to four consumers
+(50 ms scan interval, 30 ms window, duplicate filtering disabled). Each
+legacy HCI advertisement is copied into a 64-report PSRAM queue; the UI
+drains up to 16 reports per pass. The neutral record preserves RSSI, event
+type, address type, canonical address byte order and up to 31 raw bytes.
+Overflow is counted, never blocked. Registration changes invalidate queued
+reports; observations older than one second are discarded and counted instead
+of being associated with a new location or creating delayed alerts. The last
+scanner closes its queue; manual ON and non-scanning
+leases do not require a queue. The `esp_ble_gap_cb_param_t` compatibility
+adapter is data-only and does not invoke the old GAP host. Extended reports
+and active scanning are outside this checkpoint.
+
+Available for hardware verification: Bluetooth status/ON/Auto/OFF, passive
+observations by BLE Audit, Analyze, Scanner, Wardriver, signatures/monitor,
+Drone ID, and the GATT Explorer device list. The existing Bluedroid
+connection/advertising implementations are fenced off: GATT enumeration,
+tracker ring, Mouse, Test Advertisements and RID Spoof are unavailable until
+individually migrated. The old unauthenticated Phone Link remains disabled.
+The PM8 connection-interval policy is retained as a simulator fixture, but
+its Bluedroid transport calls are not enabled on firmware.
+
+Next milestones, in order:
+
+1. Finish Stage 1 tool migrations and retire the remaining legacy adapter
+   code; verify NimBLE on the watch.
+2. Stage 2: lightweight GATT discovery, capability negotiation, secure
+   connections, fallback transport.
+3. Stage 3: L2CAP CoC primary bidirectional, credit-controlled transport.
+4. Stage 4: BLE Smart Link Manager, trusted phone sessions and reconnection.
+5. Stage 5: Connectivity Manager, with Wi-Fi/BLE gateway selection and
+   request management. Smart Power governs connection parameters and energy
+   across the layers.
+
+### Checkpoint validation
+
+Run the existing firmware and simulator CI builds. The new
+`ble_nimble_host_manager` test exercises the actual shared lease/queue
+manager against a simulated host, including startup/scan/stop failures,
+allocation failure, bounded dispatch, queue overflow, membership changes,
+Wi-Fi admission, and independent owner release. The test cannot validate
+actual VHCI, HCI timing, or controller RAM consumption.
+
+On the baseline branch and again on this checkpoint, record firmware image
+size, free and largest **internal** heap before BLE, with manual ON but no
+scan, with one scanner, and after the final release. The new host logs
+`[BLE NimBLE]` before start, host ready, failed startup and stopped snapshots.
+Record stop-to-idle time and repeat at least ten power cycles, also test
+manual ON + shared scan, switching to Auto, Off during a scan, with a Wi-Fi
+connection owned, and after background Smart Power entry. Allow the FreeRTOS
+idle task to reclaim the exited host stack before measuring final heap.
+Check the UI stays responsive, no owner or controller remains stuck, and
+known advertisement data appears unchanged. Verify the linked firmware map
+contains no live Bluedroid host entry points before declaring removal final.
+No on-device memory numbers are claimed until measured.
+
+## Original tool design and migration reference
+
+The following sections describe the existing individual tool contracts.
+Where they mention Bluedroid callbacks or active GATT/HID/advertising,
+those are the migration targets rather than active checkpoint functionality.
+
 The core **Bluetooth** tool opens the existing radio-status screen (also used
 by the Power/swipe navigation). It is a protected system control, separate from
 BLE Audit, BLE Spoof and Mouse. Quick Controls and the screen share the manual
