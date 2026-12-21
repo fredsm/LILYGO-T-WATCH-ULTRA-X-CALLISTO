@@ -71,10 +71,10 @@
     "Solo su reti che sei autorizzato a testare": "Only on networks you are authorized to test"
   },
   "gatt_explorer_screen.cpp": {
-    "connessione fallita": "Connection failed",
+    "connessione fallita": "Discovery failed or timed out",
     "(senza nome)": "(no name)",
     "connessione + enumerazione...": "Connecting and enumerating...",
-    "%d device - tocca": "%d devices - tap to select",
+    "%d device - tocca": "%d devices - select to inspect",
     "Scansione BLE...": "Scanning BLE...",
     "enumerazione completa (swipe-su = indietro)": "Enumeration complete (Back to devices)"
   },
@@ -84,8 +84,8 @@
   "rid_spoof_screen.cpp": {
     "pronto": "Ready",
     "TRASMETTI": "TRANSMIT",
-    "IN TRASMISSIONE - drone fantasma live": "TRANSMITTING - synthetic drone active",
-    "drone fantasma - Remote ID ASTM F3411 (BLE)": "Synthetic drone - Remote ID ASTM F3411 (BLE)"
+    "IN TRASMISSIONE - drone fantasma live": "Lab test active (30 s max)",
+    "drone fantasma - Remote ID ASTM F3411 (BLE)": "Synthetic Remote ID - controlled RF lab only"
   },
   "scan_screen.cpp": {
     "  Dispositivi segnalati nei paraggi": "  Flagged devices nearby",

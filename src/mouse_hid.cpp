@@ -112,7 +112,7 @@ void service(ble_gatt_svc_def& s,const ble_uuid16_t& uuid,ble_gatt_chr_def* char
     s={};s.type=BLE_GATT_SVC_TYPE_PRIMARY;s.uuid=&uuid.u;s.characteristics=chars;
 }
 bool check(int rc,const char* stage){if(!rc)return true;note(stage,rc);return false;}
-bool setup(){
+bool setup_mouse_gatt(){
     if(!check(ble_gatts_reset(),"Mouse GATT reset"))return false;
     ble_svc_gap_init();ble_svc_gatt_init();
     if(!check(ble_svc_gap_device_name_set("T-Watch Mouse"),"Mouse GAP name")||
@@ -198,7 +198,7 @@ bool publish(uint8_t buttons,int8_t dx,int8_t dy,int8_t wheel){
     return om&&ble_gatts_notify_custom(h,input_handle,om)==0;
 }
 #else
-bool setup(){return true;}
+bool setup_mouse_gatt(){return true;}
 bool adv_start(bool){return !connected;}
 bool adv_stop(){return true;}
 void sync_link(){
@@ -232,7 +232,7 @@ bool mouse_hid_start(){
     clear_link();state=State::Starting;boot_risk_set(BootRisk::MouseGatt);
     past_failures+=advertising.failures;past_reductions+=advertising.reductions;
     advertising={};idle_requested=click_pending=false;adv_event=BleAdvertising::NoEvent;
-    if(!setup()||!adv_start(false)){
+    if(!setup_mouse_gatt()||!adv_start(false)){
         ++advertising.failures;state=State::Stopping;finish_stop();return false;
     }
     advertising.active=true;state=State::Ready;boot_risk_set(BootRisk::None);return true;
