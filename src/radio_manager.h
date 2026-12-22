@@ -34,6 +34,9 @@ void radio_manager_init();
 // may adjust an existing station but must never start a driver or touch UI.
 using RadioDemandHook=void(*)(RadioJob,RadioSession);
 void radio_set_demand_hook(RadioDemandHook hook);
+// Register from the UI task; only that task may synchronously yield.
+using RadioBleYieldHook=bool(*)(bool ui);
+void radio_set_ble_yield_hook(RadioBleYieldHook hook);
 void radio_clear_failure();
 void radio_note_failure(RadioFailure reason, const char* stage, int32_t error=0);
 const char* radio_failure_name(RadioFailure reason);

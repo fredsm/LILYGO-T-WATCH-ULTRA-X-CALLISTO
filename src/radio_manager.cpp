@@ -40,6 +40,8 @@ bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_
 #endif
 RadioStats stats;
 RadioDemandHook demand_hook=nullptr;
+RadioBleYieldHook ble_yield_hook=nullptr;
+Owner ble_yield_ui{};
 bool usb_spi_paused=false;
 RadioMode modes[RADIO_KIND_COUNT]={}; // zero is Auto
 Owner owner{};
@@ -72,6 +74,7 @@ bool radio_transition_enter(){
 }
 void radio_transition_leave(){give();}
 bool radio_action_allowed(RadioAction action,bool wifi,bool ble){
+    RadioBleYieldHook yield=nullptr;bool yield_ui=false;
     RadioFailure reason=RadioFailure::None;
     {Guard g;
     const bool wifi_action=action==RadioAction::WifiUp || action==RadioAction::WifiChange || action==RadioAction::WifiDown;
@@ -87,7 +90,17 @@ bool radio_action_allowed(RadioAction action,bool wifi,bool ble){
     if((action==RadioAction::WifiUp||action==RadioAction::WifiChange)&&modes[0]==RadioMode::Off)
         reason=RadioFailure::Disabled;
     if(action==RadioAction::BleUp&&modes[1]==RadioMode::Off)reason=RadioFailure::Disabled;
-    if(reason!=RadioFailure::None)++stats.rejected;}
+    if(reason==RadioFailure::OtherRadio&&action==RadioAction::WifiUp&&
+       (!job_active||own)&&(radio_session==RadioSession::None||session_owner==current())&&!stats.suspended){
+        yield=ble_yield_hook;yield_ui=ble_yield_ui==current();
+    }
+    if(!yield&&reason!=RadioFailure::None)++stats.rejected;}
+    // Recheck admission after UI-owned cooperative teardown. A worker never
+    // reports success here; it must leave and retry using normal admission.
+    if(yield){
+        if(yield(yield_ui))return radio_action_allowed(action,wifi,false);
+        Guard g;++stats.rejected;
+    }
     if(reason!=RadioFailure::None)radio_note_failure(reason,"radio admission");
     return reason==RadioFailure::None;
 }
@@ -103,6 +116,7 @@ void radio_action_record(RadioAction action,bool success,uint64_t us){
 void radio_set_demand_hook(RadioDemandHook hook){
     Guard g;demand_hook=hook;
 }
+void radio_set_ble_yield_hook(RadioBleYieldHook hook){Guard g;ble_yield_hook=hook;ble_yield_ui=current();}
 bool radio_session_begin(RadioSession session){
     RadioTransition lock;
     if(!lock)return false;
@@ -142,6 +156,10 @@ bool radio_job_begin(RadioJob job){
     RadioTransition lock;
     if(!lock)return false;
     bool bt=ble_live();
+    RadioBleYieldHook yield=nullptr;bool yield_ui=false;
+    {Guard g;if(bt&&modes[0]!=RadioMode::Off&&job!=RadioJob::None&&!stats.suspended&&
+       stats.job==RadioJob::None&&radio_session==RadioSession::None){yield=ble_yield_hook;yield_ui=ble_yield_ui==current();}}
+    if(yield&&yield(yield_ui))bt=ble_live();
     RadioDemandHook notify;
     {
         Guard g;

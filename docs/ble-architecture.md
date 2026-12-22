@@ -254,13 +254,9 @@ button remains a temporary diagnostic (never enrolls or replaces trust).
   disconnect releases the temporary setup lease. Existing scanners,
   exclusive tools, Wi-Fi exclusion and SRAM admission rules are unchanged.
 
-This checkpoint intentionally does not turn the exclusive setup lease into
-an always-on claim. Next Stage 4D-F: shared/persistent connection ownership,
-bounded reconnection scheduling, and coordination with radio policy and
-Smart Power. Stage 4 service sessions will build on that lifecycle;
-Stage 5 remains responsible for Connectivity Manager gateway selection and
-Internet requests. No network relay, location sharing or new service grant
-is active in 4A-C.
+The foreground checkpoint does not automatically enroll or connect.
+Stage 4D-F below builds on the same trusted-bond lifecycle. Stage 5 remains
+responsible for Connectivity Manager gateway selection and Internet requests.
 
 Regression: fresh and existing-bond enrollment, second local confirmation,
 no diagnostic enrollment, missing/changed/replaced bond rejection,
@@ -346,6 +342,61 @@ a radio, send payloads or expose a new service.
    outstanding. Wait up to eight seconds, then retry after five and thirty
    seconds, at most three attempts per target. A changed target resets the
    retry budget. No rejection triggers controller teardown. The connection handle is session-local and excluded from diagnostics.
+
+
+## Stage 4D-4F: persistent BLE Smart Link Manager
+
+- **4D - Background ownership:** Smart Link > Keep connected is an explicit,
+  durable opt-in (default off even for existing enrollments). Version 1 of the
+  34-byte trust record now accepts flag 0 (empty), 1 (trusted only), or 3
+  (trusted and enabled); the prior format is compatible. Disable link revokes
+  the live session before writing the setting; Forget removes both flags and
+  trust. A failed write is fail-closed for this boot and the user must retry
+  Forget; the previous record may survive reboot. The authenticated app
+  session is independent of the pairing dialog, watch screen and PIN lock.
+  A separate foreground Connect test remains available and bounded.
+- **4E - Reconnect and session:** advertise for 15 seconds, allow 30 seconds
+  for security and 30 seconds for transport negotiation. Unsuccessful
+  attempts back off 2/5/15/30/60 seconds (capped). A successful application
+  probe resets the failure ladder. No new pairing, trust replacement, or
+  automatic foreground diagnostic is allowed. Each reconnect gets a new
+  generation and must negotiate DuplexRecords and ServiceSessions, elect
+  CoC or GATT fallback, then respond to the watch's initial probe within
+  10 seconds. No application traffic is exposed through the manager until
+  the probe reply; no diagnostic echo runs in persistent mode. Generation-
+  checked bounded send/receive support later request/service dispatch.
+  The probe confirms application readiness, not Internet reachability.
+  A negotiated healthy session is not subject to the old 120-second
+  foreground test deadline. There is no periodic ping or new background task.
+- **4F - Arbitration and power:** the dedicated shared lease permits passive
+  scanner subscriptions while the link is active. Initial/reconnect GATT
+  registration briefly pauses an existing passive scan, retaining its claims
+  and restarting after registration. Unclassified non-scan holds still defer
+  a new link until released.
+  Disconnect or yield cooperatively recycles the native host, keeps other
+  claims and restores scanning/manual power after adapter buffers are freed.
+  This causes a short scan gap; failed cleanup retains ownership and retries.
+  Exclusive tools may reclaim a sole link (or promote the sole scanner)
+  without revoking trust. A yielded link waits 20 seconds before retrying.
+  Wi-Fi On, powered Wi-Fi, jobs/sessions, Bluetooth Off, suspended admission,
+  and boot recovery suppress background starts. A UI Wi-Fi request can yield
+  the sole background link, while workers signal the UI and must retry normal
+  admission; existing explicit manual or scanner claims are never evicted.
+  The existing radio mutual exclusion and internal-heap guard still apply.
+  Task Manager Stop disables the durable opt-in; Bluetooth Off only pauses it.
+  Smart Power attaches the PM8 interval policy to a negotiated, probe-verified
+  link; transfer and competing scans request Performance, idle Normal or
+  Saving after the existing cooldown if eligible. The controller stays on
+  during a live session; SDK controller sleep limits still apply.
+
+The **BLE Smart Link Manager** menu and Task Manager expose the persistent link
+state separately from one-shot pairing; the radio power diagnostics identify
+it as a distinct consumer. No phone-side background Android app, network
+gateway, location service, or remote service execution is shipped in Stage 4.
+The Android protocol helper is source only. Native simultaneous scan/link,
+host recycling, actual connection interval, latency and current require
+hardware validation.
+
 
 ## BLE Audit: signatures and monitoring
 

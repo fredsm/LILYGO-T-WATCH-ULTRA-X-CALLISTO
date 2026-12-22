@@ -348,7 +348,7 @@ RadioPowerStatus radio_power_status(RadioKind kind){
             const bool busy=radio_power_ble_busy();
             const bool mouse=mouse_hid_is_running();
             s.connected=mouse_hid_linked() || phone_link_connected() || ble_link_active() || smart_gatt_connected();
-            s.consumer=mouse?"Mouse":smart_gatt_active()?"Smart Link setup":ble_scan_active()?"BLE scan":phone_link_connected()?"Phone":
+            s.consumer=mouse?"Mouse":smart_gatt_persistent()?"BLE Smart Link":smart_gatt_active()?"Smart Link setup":ble_scan_active()?"BLE scan":phone_link_connected()?"Phone":
                 ble_stack_user_count()?"GATT":bluetooth_manager_exclusive_active()?"BLE peripheral":"Bluetooth";
             s.cooldown_ms=ble_policy.remaining(millis());
             s.can_reduce=!busy && !s.cooldown_ms && s.mode!=RadioMode::Off;

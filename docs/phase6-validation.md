@@ -259,3 +259,30 @@ and failed enrollment while other radio tools exist; confirm lease recovery
 and memory after repeated sessions. Existing Wi-Fi exclusion and Smart Power
 behavior must be unchanged in this checkpoint. Record actual results before
 enabling continuous reconnection.
+
+
+## BLE Smart Link Stage 4D-4F
+
+After consolidated firmware and simulator CI, validate with the intended
+Android handset:
+
+- Enable Keep connected after trust enrollment; confirm the opt-in persists
+  on normal reboot and is suppressed in boot recovery until explicitly
+  enabled. Close the Bluetooth screen, lock and turn off the display.
+- Verify fresh CoC and GATT fallback service probes, long-lived session
+  beyond 120 seconds, reconnect backoff, failure on missing/bad probe,
+  mismatch, new pairing or security downgrade. No automatic echo, no old
+  generation traffic, no change to unrelated bonds.
+- Observe discovery timeout, retry intervals, competing scanner continuity
+  while connected and the short host-recycle gap on disconnect. Reconnect
+  briefly pauses existing passive scanners for GATT registration; a separate
+  non-scan hold defers registration. Check preserved scanner ownership
+  after host recycle; test failed stop and restart, manual ON and radio Off.
+- Verify exclusive Mouse/GATT Explorer/test ownership, UI Wi-Fi yield and
+  worker retry without overriding manual/scanner owners. Stop from Task
+  Manager and verify durable opt-out. Confirm the NVS error is visible and
+  new sessions are blocked in the current boot after failed revocation.
+- Observe PM8 actual/requested interval and latency during transfer, idle
+  and competing scan; check five-second quiet period and peer refusal.
+  Measure battery current, heap and longest startup/reconnect time across
+  repeated cycles. The pinned SDK still lacks BLE controller sleep.

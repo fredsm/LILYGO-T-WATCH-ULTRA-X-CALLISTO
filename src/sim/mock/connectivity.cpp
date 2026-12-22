@@ -2,6 +2,7 @@
 #include "../../radio_manager.h"
 #include "../../mouse_hid.h"
 #include "../../bluetooth_manager.h"
+#include "../../ble_smart_link_manager.h"
 #include "hardware.hpp"
 #include "../../webpanel.h"
 #include "../../panel_session.h"
@@ -19,6 +20,7 @@ bool webpanel_start_mode(PanelMode mode,PanelAccess access,uint32_t max_minutes,
     if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
     if(web||pin_lock_active()||!pin_settings_configured()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){panel_status="Unlock / configure PIN and allow WiFi";return false;}
     if(mode==PanelMode::Lan&&!wifi_manager_connected()){panel_status="Connect WiFi first";return false;}
+    if(ble_smart_link_owned()&&(!smart_link_manager_wifi_yieldable()||!smart_link_manager_yield()||bluetooth_manager_powered())){panel_status="WiFi busy";return false;}
     if(mode==PanelMode::AccessPoint&&(wifi_manager_connected()||!radio_session_begin(RadioSession::Panel))){panel_status="WiFi busy";return false;}
     if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_access=access;pause_handled=false;panel_timer.start(millis(),max_minutes,idle_minutes);panel_mode=mode;web=true;power_panel_changed();panel_status="Ready";return true;
 }

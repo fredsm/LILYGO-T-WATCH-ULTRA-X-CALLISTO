@@ -10,7 +10,7 @@ enum class SmartGattState:uint8_t { Idle, Advertising, Securing, Compare, Confir
     BondApproval, Ready, Stopping, Ended, TrustApproval };
 enum class SmartGattEnd:uint8_t { None, Cancelled, Timeout, Disconnected, Rejected,
     Security, Busy, Driver, ContextLost, Protocol, TransportTimeout, IndicationFailed, SubscriptionLost, CocFailed, TrustSaved, TrustMismatch, TrustStorage };
-enum class SmartGattPurpose:uint8_t { Diagnostic, RawTest, Enroll, TrustedTest };
+enum class SmartGattPurpose:uint8_t { Diagnostic, RawTest, Enroll, TrustedTest, Persistent };
 struct SmartGattDiagnostics {
     smart_link::TransportStats transport{};
     uint32_t busy_writes=0,rejected_writes=0;
@@ -42,6 +42,9 @@ bool smart_gatt_confirm(uint32_t generation,uint32_t number,bool accept);
 SmartGattSnapshot smart_gatt_snapshot();
 bool smart_gatt_active();
 bool smart_gatt_connected();
+bool smart_gatt_persistent();
+uint16_t smart_gatt_link_handle(uint32_t generation);
+bool smart_gatt_transfer_busy();
 // Same access gate used by the real GATT capability reader and simulator.
 bool smart_gatt_capabilities(uint16_t handle,uint8_t (&out)[smart_link::capability_bytes]);
 enum class SmartGattWrite:uint8_t { Accepted, Unauthorized, NotReady, Invalid, Busy };

@@ -5,6 +5,7 @@
 #include "bluetooth_manager.h"
 #include "ble_gatt_inspector.h"
 #include "ble_smart_link_gatt.h"
+#include "ble_smart_link_manager.h"
 #include "bluetooth_screen.h"
 #include "wifi_manager.h"
 #include "wifi_creds.h"
@@ -196,7 +197,7 @@ void reconcile(RadioKind k){
             if(radio_job_busy()||radio_session_active()!=RadioSession::None)return;
             if(wifi_manager_powered()){dispatch_driver(k,DriverOp::WifiOff);if(!booting)return;}
         }else if(k==RadioKind::Bluetooth){
-            if(bluetooth_manager_exclusive_active())return;
+            if(bluetooth_manager_exclusive_active()||ble_smart_link_owned())return;
             if(bluetooth_manager_powered()){dispatch_driver(k,DriverOp::BleOff);if(!booting)return;}
         }else if(k==RadioKind::LoRa)sx1262_power_release_if_idle();
         else if(k==RadioKind::Gps){if(gps_manager_powered())gps_screen_power_off();}
@@ -411,7 +412,7 @@ void radio_control_tick(){
     if(state==DriverState::Working)return;
     bluetooth_manager_tick();
     ble_inspect_tick();
-    smart_gatt_tick(bluetooth_screen_pairing_allowed());
+    smart_link_manager_tick(bluetooth_screen_pairing_allowed(),bluetooth_screen_setup_visible());
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);

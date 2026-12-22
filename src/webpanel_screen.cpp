@@ -9,6 +9,7 @@
 #include "wifi_manager.h"
 #include "radio_control.h"
 #include "bluetooth_manager.h"
+#include "ble_smart_link_manager.h"
 #include <lvgl.h>
 #include <cstdio>
 #include <cstring>
@@ -130,7 +131,7 @@ static void start(lv_event_t* e){
     if(!pin_settings_configured())notice="Set a watch PIN below, then start Panel.";
     else if(!radio_mode_allows(RadioKind::Wifi))notice="WiFi is OFF. Select Auto or ON in WiFi.";
     else if(radio_control_pending(RadioKind::Wifi)||radio_control_driver_busy())notice="Radio switching. Try again shortly.";
-    else if(bluetooth_manager_powered())notice="Bluetooth is active. Turn Bluetooth off first.";
+    else if(bluetooth_manager_powered()&&!smart_link_manager_wifi_yieldable())notice="Bluetooth is active. Turn Bluetooth off first.";
     else if(chosen==PanelMode::Lan&&!wifi_manager_connected())notice="LAN: connect the watch to WiFi first.";
     else if(chosen==PanelMode::AccessPoint&&wifi_manager_connected())notice="Direct AP: disconnect WiFi first.";
     else{

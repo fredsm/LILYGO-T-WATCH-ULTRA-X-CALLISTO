@@ -338,3 +338,43 @@ On-device verification is required for identity resolution with Android
 private addresses, restored SC LTK lookup, NVS persistence and failure
 recovery. No native companion APK, background service, network gateway,
 phone location service or automatic reconnection is enabled yet.
+
+
+## Persistent Smart Link sessions (4D-4F)
+
+On the watch, enroll the intended Android phone before selecting **Keep
+connected**. The watch now advertises independently of the menu, with
+bounded retry windows. The Android side must reconnect using the existing
+authenticated SC bond (not fresh pairing). No new OS permission or service
+grant is implied by this opt-in.
+
+1. Use the same authenticated GATT discovery/indications and Stage 3
+   transport selection. In persistent mode the watch advertises feature bit
+   4 (0x0010, ServiceSessions) in addition to DuplexRecords. Echo both
+   bits in Hello, with a frame limit of at least 4; prefer secure CoC, fall
+   back to GATT using the existing selection rules.
+2. After selecting the transport, wait for watch record ID 1, payload
+   `01 01 01 00` (session version, probe kind, probe ID LE16). Validate it;
+   send phone record ID 1, payload `01 02 01 00` (reply kind). The watch
+   waits up to 10 seconds for this exact reply. On CoC the entire records
+   are `01 00 04 00 01 01 01 00` and `01 00 04 00 01 02 01 00`.
+   On GATT use the ordinary complete data fragments, including their six-byte
+   headers. The Stage 3 helper now has `persistentReply` and
+   `completePersistentHandshake` for already authenticated/negotiated
+   sessions; caller owns deadlines, Android permissions and the socket.
+3. Only after the reply is validated is the watch's manager session online.
+   Subsequent data IDs increase independently from 2 in each direction.
+   Do not replay a record or resume a socket across reconnects. A lost
+   subscription, closed ACL/CoC, security change or protocol fault revokes
+   the generation. Keep both GATT subscriptions and the selected transport
+   alive, even while the watch screen is locked or off.
+4. Test disconnect, a missing or malformed reply, changed bond, Bluetooth
+   Off/Auto, Wi-Fi demand, scanner and exclusive tool use, as well as
+   Disable link and Forget. Verify a new generation and a fresh probe on
+   each successful reconnect; no data should be echoed in persistent mode.
+
+This is the readiness protocol and firmware service-session boundary, not a
+released Android companion or VPN. Stage 5 defines actual gateway/service
+requests. The phone app must eventually own robust background reconnection
+and OS lifecycle handling; do not treat an authenticated BLE session alone as
+proof of mobile Internet availability.

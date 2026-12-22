@@ -1,3 +1,4 @@
+#include "ble_smart_link_gatt.h"
 #include "vault_manager.h"
 #include "vault_screen.h"
 #include "idwallet_screen.h"
@@ -1368,6 +1369,7 @@ void deepsleep(){
         assist_cancel_all();
         scan_screen_stop();
         radio_manager_suspend(true);audio_suspend(true);
+        smart_gatt_stop();
         gps_track_stop();
         gps_manager_force_off(); // release session/rail without changing the saved mode
         mouse_hid_stop();
@@ -1381,6 +1383,7 @@ void deepsleep(){
         mifare_dict_request_stop();usb_sd_stop();
 #endif
     }
+    if(smart_gatt_active())smart_gatt_tick(false);
     if(shutdown_target==ShutdownTarget::Bootloader &&
        lifecycle.shutdown_duration(now)>=POWER_BOOTLOADER_DRAIN_TIMEOUT_MS){
         // Never force a reset while there may be a live SD write. Restore

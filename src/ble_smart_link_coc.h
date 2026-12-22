@@ -76,6 +76,7 @@ bool smart_coc_timed_out(uint32_t now);
 // copies the entire record and schedules the native host, not a new task.
 bool smart_coc_can_send();
 bool smart_coc_has_frame();
+bool smart_coc_transfer_busy();
 bool smart_coc_take(smart_link::Frame& out);
 bool smart_coc_queue(uint16_t id,const uint8_t* data,size_t n);
 #ifdef TWATCH_SIMULATOR

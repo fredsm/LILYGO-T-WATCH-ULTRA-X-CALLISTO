@@ -11,6 +11,8 @@
 #include <WiFi.h>
 #include <cstdio>
 #include <cstring>
+#include <thread>
+#include "../../src/boot_recovery.h"
 
 // Link only the same core manager, policy, and simulated NimBLE adapter.
 static uint32_t ticks=0;
@@ -277,13 +279,13 @@ int main(){
         smart_gatt_sim_subscribe(phone,Channel::Control,true);
         smart_gatt_sim_subscribe(phone,Channel::Data,true);
     };
-    auto make_hello=[&](uint16_t limit,bool duplex=false){
-        auto local=local_capabilities(false,duplex);local.max_frame=limit;
+    auto make_hello=[&](uint16_t limit,bool duplex=false,bool services=false){
+        auto local=local_capabilities(false,duplex,services);local.max_frame=limit;
         encode_capabilities(client_caps,local);
         return encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
     };
-    auto negotiate=[&](uint16_t limit,bool duplex=false){
-        subscribe_both();const auto len=make_hello(limit,duplex);
+    auto negotiate=[&](uint16_t limit,bool duplex=false,bool services=false){
+        subscribe_both();const auto len=make_hello(limit,duplex,services);
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,len)!=W::Accepted)return false;
         smart_gatt_tick(true);
         if(!smart_gatt_sim_indication(output)||output.channel!=Channel::Control||
@@ -404,8 +406,8 @@ int main(){
 
     // Stage 3A-C: GATT negotiates a single secure CoC on the *same* handle.
     // The host confirmation, not the UI tick or a write response, gates open.
-    auto select_coc=[&](uint16_t limit,bool duplex=false){
-        subscribe_both();auto cap=local_capabilities(true,duplex);cap.max_frame=limit;
+    auto select_coc=[&](uint16_t limit,bool duplex=false,bool services=false){
+        subscribe_both();auto cap=local_capabilities(true,duplex,services);cap.max_frame=limit;
         encode_capabilities(client_caps,cap);
         const auto hello_n=encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,hello_n)!=W::Accepted)return false;
@@ -667,6 +669,100 @@ int main(){
     radio_set_mode_policy(K::Bluetooth,M::Off);CHECK(!smart_link_manager_connect());
     radio_set_mode_policy(K::Bluetooth,M::Auto);
     CHECK(ble_scan_add(first));CHECK(!smart_link_manager_connect()&&ble_scan_active());ble_scan_remove(first);
+    // Stage 4D-F: opt-in, background lease, service readiness, reconnect,
+    // Smart Power, competing scanner and exclusive owner arbitration.
+    using LinkState=SmartLinkState;
+    auto manager_tick=[](){smart_link_manager_tick(false,false);};
+    CHECK(!smart_link_manager_enabled());manager_tick();CHECK(!smart_gatt_active());
+    CHECK(smart_link_manager_set_enabled(true)&&smart_link_manager_enabled());
+    CHECK(smart_link_manager_set_enabled(false));smart_link_manager_sim_reload();
+    CHECK(!smart_link_manager_enabled());
+    CHECK(smart_link_manager_set_enabled(true));smart_link_manager_sim_reload();
+    CHECK(smart_link_manager_trust()==Trust::Trusted&&smart_link_manager_enabled());
+    boot_recovery_flag()=true;manager_tick();CHECK(!smart_gatt_active());
+    CHECK(smart_link_manager_set_enabled(true));boot_recovery_flag()=false;
+    radio_set_mode_policy(K::Wifi,M::On);manager_tick();CHECK(!smart_gatt_active());
+    radio_set_mode_policy(K::Wifi,M::Auto);manager_tick();
+    CHECK(smart_gatt_persistent()&&ble_smart_link_owned()&&!bluetooth_manager_exclusive_active());
+    CHECK(!smart_link_manager_session()&&smart_link_manager_status().state==LinkState::Advertising);
+    smart_gatt_sim_connect(phone);manager_tick();smart_gatt_sim_security(true,true,true);manager_tick();
+    CHECK(smart_gatt_capabilities(phone,caps)&&decode_capabilities(caps,sizeof(caps),decoded)&&(decoded.features&ServiceSessions));
+    CHECK(negotiate(64,true,true));
+    CHECK(!smart_link_manager_session());manager_tick();manager_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==1&&le16(output.bytes+4)==sizeof(session_probe)&&
+          !memcmp(output.bytes+fragment_header_bytes,session_probe,sizeof(session_probe)));
+    smart_gatt_sim_ack(phone,Channel::Data);manager_tick();
+    uint8_t probe_reply[value_bytes]{};
+    auto pn=encode_fragment(probe_reply,1,0,sizeof(session_reply),session_reply);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,probe_reply,pn)==W::Accepted);manager_tick();
+    const auto session=smart_link_manager_session();
+    CHECK(session&&smart_link_manager_status().state==LinkState::Online&&ble_link_active());
+    CHECK(!smart_link_manager_can_send(session-1));
+    CHECK(smart_link_manager_send(session,fixture,1));manager_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==2);
+    smart_gatt_sim_ack(phone,Channel::Data);manager_tick();manager_tick();
+    ticks+=6000;manager_tick();ble_link_tick(ticks,true);
+    CHECK(ble_link_stats().requested==BleInterval::Saving);
+    ticks+=130000;manager_tick();CHECK(smart_link_manager_session()==session);
+    CHECK(ble_scan_add(first)&&ble_scan_confirmed()&&smart_link_manager_session()==session);
+    {RadioTransition lock;CHECK(lock&&!radio_action_allowed(RadioAction::WifiUp,false,true));}
+    manager_tick();CHECK(smart_link_manager_session()==session); // scan claim is never evicted
+    smart_gatt_sim_disconnect();manager_tick();
+    CHECK(!smart_gatt_active()&&!ble_link_active()&&!smart_link_manager_session()&&ble_scan_active()&&ble_scan_confirmed());
+    CHECK(!smart_link_manager_send(session,fixture,1));manager_tick();CHECK(!smart_gatt_active());
+    ticks+=2001;manager_tick();CHECK(smart_gatt_persistent()&&ble_scan_active()&&ble_scan_confirmed());
+    ble_scan_remove(first);
+    CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);manager_tick();smart_gatt_sim_security(true,true,true);manager_tick();
+    CHECK(select_coc(64,true,true));smart_gatt_sim_ack(phone,Channel::Control);
+    CHECK(smart_coc_sim_connect(phone));manager_tick();manager_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==8&&le16(returned)==1&&
+          !memcmp(returned+4,session_probe,sizeof(session_probe)));
+    const uint8_t coc_reply[]={1,0,4,0,1,2,1,0};
+    CHECK(smart_coc_sim_receive(phone,coc_reply,sizeof(coc_reply)));manager_tick();
+    CHECK(smart_link_manager_session()&&smart_link_manager_session()!=session&&smart_link_manager_status().transport==Transport::Coc);
+    CHECK(smart_link_manager_status().reconnects==1);
+    CHECK(ble_exclusive_acquire(BleOwner::Mouse)&&!smart_gatt_active()&&smart_link_manager_enabled());
+    CHECK(ble_exclusive_release(BleOwner::Mouse));manager_tick();CHECK(!smart_gatt_active());
+    ticks+=20001;manager_tick();CHECK(smart_gatt_persistent());
+    CHECK(ble_scan_add(first)&&ble_scan_promote(first,BleOwner::GattExplorer));
+    CHECK(!smart_gatt_active()&&!ble_scan_active()&&ble_exclusive_owner()==BleOwner::GattExplorer);
+    CHECK(ble_exclusive_release(BleOwner::GattExplorer));ticks+=20001;manager_tick();CHECK(smart_gatt_persistent());
+    // A legitimate WiFi request can yield the sole persistent claim. Worker
+    // admission cannot manipulate UI-owned GATT; the UI later honors its flag.
+    bool worker_allowed=true;
+    std::thread worker([&](){RadioTransition lock;worker_allowed=lock&&radio_action_allowed(RadioAction::WifiUp,false,true);});
+    worker.join();CHECK(!worker_allowed&&smart_gatt_persistent());
+    manager_tick();CHECK(!smart_gatt_active()&&smart_link_manager_enabled());
+    ticks+=20001;manager_tick();CHECK(smart_gatt_persistent());
+    {RadioTransition lock;CHECK(lock&&radio_action_allowed(RadioAction::WifiUp,false,true));}
+    CHECK(!smart_gatt_active()&&smart_link_manager_enabled());
+    ticks+=20001;manager_tick();CHECK(smart_gatt_persistent());
+    radio_set_mode_policy(K::Bluetooth,M::Off);manager_tick();CHECK(!smart_gatt_active()&&smart_link_manager_enabled());
+    radio_set_mode_policy(K::Bluetooth,M::Auto);ticks+=20001;manager_tick();CHECK(smart_gatt_persistent());
+    // Mismatched peers do not reset backoff; a new attempt never inherits data.
+    smart_gatt_sim_bond(1234,7);smart_gatt_sim_connect(phone);manager_tick();CHECK(!smart_gatt_active());
+    CHECK(smart_link_manager_status().retry_ms>0);
+    smart_gatt_sim_bond(42,7);ticks+=60001;manager_tick();CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);manager_tick();smart_gatt_sim_security(true,true,true);manager_tick();
+    CHECK(!negotiate(64,true,false)&&!smart_gatt_active()&&!smart_link_manager_session());manager_tick();
+    ticks+=60001;manager_tick();CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);manager_tick();smart_gatt_sim_security(true,true,true);manager_tick();
+    CHECK(negotiate(64,true,true));manager_tick();manager_tick();
+    CHECK(smart_gatt_sim_indication(output));smart_gatt_sim_ack(phone,Channel::Data);manager_tick();
+    const uint8_t bad_reply[]={1,2,9,0};pn=encode_fragment(probe_reply,1,0,sizeof(bad_reply),bad_reply);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,probe_reply,pn)==W::Accepted);manager_tick();
+    CHECK(!smart_gatt_active()&&!smart_link_manager_session());
+    ticks+=60001;manager_tick();CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);manager_tick();smart_gatt_sim_security(true,true,true);manager_tick();
+    CHECK(negotiate(64,true,true));manager_tick();ticks+=10001;manager_tick();
+    CHECK(!smart_gatt_active()&&!smart_link_manager_session());
+    ticks+=60001;manager_tick();CHECK(smart_gatt_persistent());
+    ble_host_sim_fail(false,false,true);smart_link_manager_sim_fail_storage(false,true);
+    CHECK(!smart_link_manager_set_enabled(false)&&!smart_link_manager_enabled()&&ble_smart_link_owned());
+    CHECK(!smart_link_manager_session());ble_host_sim_fail(false,false,false);
+    ticks+=1001;manager_tick();CHECK(!smart_gatt_active()&&!ble_smart_link_owned());
+    smart_link_manager_sim_fail_storage(false,false);
     CHECK(smart_link_manager_forget()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     return 0;
 }

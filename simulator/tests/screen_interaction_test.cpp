@@ -573,6 +573,9 @@ int main(){
  smart_gatt_sim_connect(24);pump(200);smart_gatt_sim_security(true,true,true);pump(400);
  CHECK(label(lv_screen_active(),"Trusted test session ready")&&!panel_screen_content_safe());
  CHECK(click("Stop"));pump(200);CHECK(click("Smart Link"));pump(200);
+ CHECK(click("Keep connected"));pump(400);CHECK(smart_link_manager_enabled()&&smart_gatt_persistent());
+ CHECK(click("Close"));pump(200);CHECK(smart_gatt_persistent()&&!bluetooth_screen_pairing_visible());
+ CHECK(click("Smart Link"));pump(200);CHECK(click("Disable link"));pump(400);CHECK(!smart_link_manager_enabled()&&!smart_gatt_active());
  CHECK(click("Forget phone"));pump(200);CHECK(label(lv_screen_active(),"Forget trusted phone?"));
  CHECK(click("Back"));pump(200);CHECK(smart_link_manager_trust()==SmartLinkTrust::Trusted);
  CHECK(click("Forget phone"));pump(200);CHECK(click("Forget"));pump(200);

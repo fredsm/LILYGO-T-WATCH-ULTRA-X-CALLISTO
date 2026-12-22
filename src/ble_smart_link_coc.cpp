@@ -241,6 +241,7 @@ bool smart_coc_timed_out(uint32_t now){
     return (rx&&int32_t(now-rx)>=0)||(tx&&int32_t(now-tx)>=0);
 }
 bool smart_coc_can_send(){return state==CocState::Connected&&permitted(allowed_handle)&&!tx_ready;}
+bool smart_coc_transfer_busy(){return state==CocState::Connected&&(tx_ready||rx_deadline||rx_slot_state!=RxSlot::Filling);}
 bool smart_coc_has_frame(){return state==CocState::Connected&&rx_slot_state==RxSlot::Ready;}
 bool smart_coc_take(Frame& out){
     if(!smart_coc_has_frame()||!permitted(allowed_handle))return false;

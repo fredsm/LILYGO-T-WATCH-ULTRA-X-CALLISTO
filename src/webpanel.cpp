@@ -8,6 +8,7 @@
 #include "radio_manager.h"
 #include "wifi_manager.h"
 #include "bluetooth_manager.h"
+#include "ble_smart_link_manager.h"
 #include "wifi_beacon_manager.h"
 #include "scan_radio.h"
 #include "tool_policy.h"
@@ -327,13 +328,15 @@ bool fail(const char* reason){teardown();state=reason;return false;}
 bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_minutes,uint32_t idle_minutes){
     if(active.load())return false;
     if(pin_lock_active()||!pin_settings_configured()||power_shutting_down()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){state="Unlock / configure PIN and allow WiFi";return false;}
-    if(bluetooth_manager_powered()||radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
+    if(radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
     if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
     session_access=permission;
     mode=selected;
     IPAddress ip;
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
     else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=panel_ap_ip();}
+    if(bluetooth_manager_powered()&&(!smart_link_manager_wifi_yieldable()||
+        !smart_link_manager_yield()||bluetooth_manager_powered())){state="WiFi busy";return false;}
     auto* memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Session));if(!memory){state="Not enough PSRAM";return false;}
     session=new(memory)Session;
     auto* request_memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Request));

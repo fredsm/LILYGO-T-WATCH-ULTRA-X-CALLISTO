@@ -28,6 +28,14 @@ int ble_scan_consumer_count();
 struct BleScanStats {uint32_t accepted,dropped,delivered,starts,start_failures,expired;};
 BleScanStats ble_scan_stats();
 
+// Dedicated background Smart Link lease. Scanners may join a live link.
+using BleSmartLinkYield=bool(*)();
+bool ble_smart_link_acquire(BleSmartLinkYield yield);
+bool ble_smart_link_owned();
+void ble_smart_link_registration_done(); // resume existing scan claims after quiet GATT registration
+bool ble_smart_link_release(); // quiesce host, retain other claims
+void ble_smart_link_restore_claims(); // after adapter buffers have been freed
+
 // Non-scanning ownership (future GATT and CoC sessions).
 bool ble_stack_acquire();
 void ble_stack_release();

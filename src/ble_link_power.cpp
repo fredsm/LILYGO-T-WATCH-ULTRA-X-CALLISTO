@@ -55,7 +55,7 @@ uint32_t ble_link_attach(uint16_t handle){
     if(handle==0xffff || ble_link_active() || radio_control_driver_busy())return 0;
     RadioTransition lock;
     if(!lock || !radio_mode_allows(RadioKind::Bluetooth) || radio_manager_stats().suspended ||
-       ble_stack_user_count()!=1 || bluetooth_manager_exclusive_active() || !bluetooth_manager_powered() || !ble_host_link_authenticated(handle))return 0;
+       (ble_stack_user_count()!=1&&!ble_smart_link_owned()) || bluetooth_manager_exclusive_active() || !bluetooth_manager_powered() || !ble_host_link_authenticated(handle))return 0;
     ble_link_reset();
     connection=handle;
     ble_host_interval_sink(ble_link_result);

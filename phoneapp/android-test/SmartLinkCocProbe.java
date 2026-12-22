@@ -66,6 +66,29 @@ public final class SmartLinkCocProbe {
         out.flush();
     }
 
+    // Include this feature in persistent Hello only; the existing diagnostic
+    // runner below must not request it.
+    public static final int SERVICE_SESSIONS = 1 << 4;
+
+    /** Validate the watch's initial application probe, for either transport. */
+    public static byte[] persistentReply(byte[] probe) throws IOException {
+        if (!Arrays.equals(probe, new byte[]{1, 1, 1, 0}))
+            throw new IOException("Unexpected Smart Link session probe");
+        return new byte[]{1, 2, 1, 0};
+    }
+
+    /**
+     * On an already authenticated, negotiated, secure CoC socket, answer the
+     * initial probe using record ID 1. Caller owns a bounded 10 s deadline,
+     * GATT subscriptions and subsequent socket/session lifetime.
+     */
+    public static void completePersistentHandshake(InputStream in,
+            OutputStream out, int limit) throws IOException {
+        if (limit < 4 || limit > 256)
+            throw new IllegalArgumentException("Invalid frame limit");
+        writeRecord(out, 1, persistentReply(readRecord(in, 1, limit)));
+    }
+
     /**
      * Verifies a max-size echo and an independent watch-originated message,
      * followed by a second echo. The connected callback should prompt the
