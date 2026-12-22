@@ -433,30 +433,50 @@ lifecycle. No new environment or worker is introduced.
   unknown, not evidence of a gateway. No network packet, credential,
   request URL or user location is exchanged by this batch.
 
-A phone offering a TCP relay with validated Internet is a **candidate**:
-the current selector reports PhoneRelayPending (not usable) until the relay
-adapter exists. A Wi-Fi route indicates an associated station, not verified
-Internet reachability. The current Android status fixture explicitly offers
-no relay, location or compute service.
+At the 5A-5C checkpoint a phone offer was only a candidate; 5D-5F
+now make it usable when the negotiated frame limit is at least 64 bytes.
+A Wi-Fi route still indicates an associated station, not verified Internet
+reachability. The Smart Link menu and Wi-Fi Network Diagnostics share route
+selection. Opening Smart Link requests a stale snapshot if possible.
 
-The Smart Link menu displays both phone network status and Internet gateway
-selection; Wi-Fi Network Diagnostics displays the same gateway selection. It reports a missing relay rather than claiming Internet access
-through Bluetooth. Opening the menu requests a stale snapshot if possible.
+## Stage 5D-5F: HTTPS relay, Android companion, first client
 
-Remaining staged development (subject to review):
-- **5D:** bounded watch-originated TCP byte-stream relay, flow control,
-  session/error/cancellation handling and explicit destination admission.
-  No remote socket listener, arbitrary inbound command, or phone-side LAN
-  proxy in the initial relay.
-- **5E:** Android native companion/gateway lifecycle and permission model,
-  including authenticated GATT/secure CoC reconnection, default network
-  changes and background ownership. Run hardware tests on the real watch.
-- **5F:** verified watch-owned TLS over the relay and migrate an initial
-  bounded HTTPS client, then other tools incrementally. A phone gateway
-  must not bypass TLS chain/hostname checks, Vault or Internet Access.
-  Phone location and offload services require their own grants and typed
-  requests; no automatic location sharing or compute invocation.
+- **5D - Bounded relay:** one generation-bound stream at a time; a single
+  fixed-size mailbox and stop-and-wait Open/Write/Read/Close operations.
+  Service 2 uses its own strictly increasing request IDs. A worker may
+  submit and await a result but never touches BLE drivers. The UI tick
+  alone dispatches control/relay frames. A successful Close releases the
+  reservation without disconnecting Smart Link. Lost generations, radio
+  policy, Internet OFF, lost phone service/network, malformed replies or
+  ambiguous timeouts invalidate the stream; uncertain sockets are cleaned
+  up by tearing down the application link, not replaying an operation.
+- **5E - Android source:** native API 29+ companion under
+  `phoneapp/android` with explicit enrollment and foreground gateway start/
+  stop, existing OS bond + watch trust, secure CoC preference and GATT fallback
+  on a fresh session, bounded reconnect backoff, notification, network-change
+  callback, and one network-bound TCP socket. No background auto-start after
+  process death/reboot. The initial destination policy allows public DNS
+  hostnames to port 443, public IPv4 only, on validated non-VPN default
+  networks. No local subnet, IP literal, proxy listener, private resolved
+  addresses, inbound service execution, location or compute grant.
+- **5F - Weather:** first client using the root selector. Reuse associated
+  Wi-Fi, otherwise prefer a ready phone; explicitly refresh stale phone
+  status with a bounded wait, then preserve the old temporary Wi-Fi path
+  if permitted. No Wi-Fi retry after an attempted relay operation. The watch
+  applies Internet Access destination admission and owns the mbedTLS
+  handshake, trust bundle, required certificate/hostname verification, TLS
+  encryption and bounded HTTP/1.x parsing. Weather alone is migrated;
+  other HTTPS tools retain current behavior. No Vault bypass, plaintext
+  request forwarding, location-service sharing or remote computation.
+  An 8 KiB PSRAM response and 90-second overall BLE deadline bound the
+  first request. No new persistent firmware worker or separate firmware
+  environment is introduced.
 
+The native companion has a separate Android CI compile/test and debug APK
+artifact. Native compilation, physical pairing, actual CoC/GATT behavior,
+Android lock/background lifecycle, radio transitions, TLS time/heap and
+energy measurement remain acceptance requirements. See
+[Smart Link protocol](../phoneapp/SMART-LINK.md).
 
 ## BLE Audit: signatures and monitoring
 

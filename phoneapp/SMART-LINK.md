@@ -453,3 +453,77 @@ will answer the status query. Try phone cellular/Wi-Fi/offline transitions,
 permission denial, old/duplicate/malformed responses, reconnect and stale
 status. The watch should show the correct phone state and never indicate
 a usable phone relay until the actual transport is implemented.
+
+
+## TCP byte relay and verified HTTPS (5D-5F)
+
+GatewayServices remains optional. The Android companion offers TCP relay
+(bit 0) only after the user explicitly starts its gateway foreground service.
+For relay use the negotiated application frame must be at least 64 bytes.
+Service 2 uses the same application envelope and independent request IDs
+starting at 2, increasing without reuse within a generation. Control service
+1 retains its existing independent ID sequence. One socket and one outstanding
+relay request are permitted. All reply bodies start with a result byte.
+
+| Operation | Request body | Successful reply body |
+|---|---|---|
+| 1 Open | lowercase public DNS hostname, 1–95 ASCII bytes, no terminator | 0 |
+| 2 Write | 1 to frame-limit minus 8 opaque TCP bytes | 0 (all accepted) |
+| 3 Read | maximum bytes LE16, 1 to frame-limit minus 9 | 0 followed by 0 to requested bytes |
+| 4 Close | empty | 0 |
+
+Result 1–4 are existing errors (one byte only). For Read only, result 5
+(one byte) means TCP EOF; result 0 with no bytes means no data before the
+phone's bounded read timeout. A TCP EOF is not a TLS close_notify.
+The phone resolves on its validated default network and connects only to
+an admitted, already resolved public IPv4 address on port 443. Initially
+VPN, private/link-local/reserved addresses, IPv6-only destinations, IP
+literals and non-public DNS suffixes are rejected. It never follows URLs,
+redirects or phone LAN requests. TLS records are opaque to the phone;
+only the watch verifies certificates and decrypts responses.
+
+The watch exclusively dispatches service 1 and 2 after the authenticated
+Stage 4 probe. No inbound watch commands, socket listeners or arbitrary
+service grants exist. Every request has a 10-second reply deadline; a
+successful close keeps Smart Link online. On uncertain socket state,
+policy revocation, session loss or timeout, revoke the application session
+and close phone socket. Never reconnect/replay an ambiguous socket or
+transfer. A default-network loss closes the Android socket even while the
+BLE link may remain. Network status reflects validated Internet, not the
+reachability of an individual host.
+
+### Android companion
+
+Open `phoneapp/android` in Android Studio with Android API 35 / JDK 17,
+or use Gradle 8.9: `gradle -p phoneapp/android testDebugUnitTest assembleDebug`.
+The dedicated GitHub workflow builds the debug APK for download; it is not a
+signed release. Android minimum API 29. No Google Play services dependency.
+The app requires Bluetooth scan/connect permissions (location permission
+only for scanning on Android 10/11), network state and Internet, and a
+connected-device foreground service notification.
+
+1. On the watch, Bluetooth > Smart Link > Enroll phone. In the Android app
+   Find watch, select CALLISTO, then Enroll selected watch. Confirm matching
+   numeric comparison and Trust phone on watch. Enrollment connection stops
+   on disconnect or after 60 seconds; no gateway is activated by enrollment.
+2. Enable Keep connected on the watch. On Android select the enrolled
+   watch from Show bonded devices (verify device identity). Start HTTPS
+   gateway explicitly. The app never initiates fresh pairing in gateway mode.
+   Expect CoC by default; on failure a fresh retry attempts GATT, then retries
+   CoC if GATT fails. Stop from the app or notification. Explicitly restart
+   after process death/reboot.
+3. With Wi-Fi on the watch disconnected and Bluetooth allowed, verify
+   the watch reports Phone/mobile data or Phone/Wi-Fi as Internet gateway.
+   Refresh Weather from an existing/fresh watch GPS fix. Verify TLS validation
+   and normal forecast cache; no watch Wi-Fi lease should open.
+4. Test Wi-Fi already associated (Wi-Fi remains preferred), Wi-Fi OFF,
+   no phone Internet, stale status, Bluetooth OFF, Internet OFF during
+   every operation, loss of bond, watch power-save/suspend, screen locked,
+   app stop and phone Wi-Fi/cellular switching. Test CoC and GATT,
+   certificate/hostname failure, stalled/truncated HTTP and reconnect
+   without socket replay. Observe internal heap and battery on actual
+   devices. Neither simulator nor Android compile can certify radio behavior.
+
+This is the first application relay, not IP-level BLE tethering. Location
+and compute services remain unimplemented and require explicit separate
+permission/grants. Other watch network tools are not migrated yet.

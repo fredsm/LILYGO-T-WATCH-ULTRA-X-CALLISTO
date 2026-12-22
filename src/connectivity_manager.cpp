@@ -1,4 +1,5 @@
 #include "connectivity_manager.h"
+#include "phone_relay.h"
 #include "ble_smart_link_manager.h"
 #include "radio_manager.h"
 #include "radio_control.h"
@@ -30,13 +31,12 @@ ConnectivityRoute connectivity_select(ConnectivityScope scope,const Connectivity
         R::PhoneRelayUnavailable:R::PhoneStatusUnknown};
     if(!(in.phone.network&phone_gateway::Validated))return {G::None,R::PhoneNoInternet};
     if(!(in.phone.services&phone_gateway::TcpRelay))return {G::None,R::PhoneRelayUnavailable};
-    // A phone offer is a candidate, not a usable byte stream. Stage 5D+
-    // must implement the authorized relay and watch-owned verified TLS.
-    return {G::BlePhone,R::PhoneRelayPending};
+    if(in.phone_frame_limit<phone_relay::min_frame)return {G::None,R::PhoneRelayUnavailable};
+    return {G::BlePhone,R::Ready};
 }
 
 void connectivity_manager_tick(){
-    if(radio_control_driver_busy()||radio_manager_stats().suspended)return;
+    if(radio_control_driver_busy()||radio_manager_stats().suspended){phone_relay_block();return;}
     const auto now=millis();
     // The immediately preceding Smart Link tick has already verified the
     // session. Use its UI-owned snapshot for scheduling; actual send/receive
@@ -49,6 +49,9 @@ void connectivity_manager_tick(){
             (s.features&smart_link::GatewayServices)&&s.frame_limit>=phone_gateway::min_frame_bytes;
         exchange.begin(generation,supported,now);
     }
+    const auto snap=exchange.snapshot();
+    phone_relay_tick(generation,network_access_enabled()&&exchange.state()==phone_gateway::State::Ready&&
+        (snap.network&phone_gateway::Validated)&&(snap.services&phone_gateway::TcpRelay),now);
     if(!generation||!exchange.supported())return;
     exchange.tick(now);
     // Send a request only once. A rejected enqueue has not transmitted
@@ -61,7 +64,12 @@ void connectivity_manager_tick(){
     // based on a phone-originated request. Other service dispatch is future.
     if(smart_link_manager_frame_pending(generation)){
         smart_link::Frame frame{};
-        if(smart_link_manager_receive(generation,frame))exchange.receive(frame.bytes,frame.length,now);
+        if(smart_link_manager_receive(generation,frame)){
+            phone_gateway::Header h{};
+            if(phone_gateway::decode(frame.bytes,frame.length,h)&&h.service==phone_relay::service)
+                phone_relay_receive(frame.bytes,frame.length);
+            else exchange.receive(frame.bytes,frame.length,now);
+        }
     }
 }
 
@@ -77,7 +85,7 @@ ConnectivityStatus connectivity_manager_status(){
         in.wifi_connected=in.wifi_allowed&&wifi_manager_powered()&&wifi_manager_connected();
         in.phone_enabled=in.ble_allowed&&smart_link_manager_enabled();
         if(in.phone_enabled&&phone_available(exchange.generation())){
-            in.phone_generation=exchange.generation();
+            in.phone_generation=exchange.generation();in.phone_frame_limit=smart_link_manager_status().frame_limit;
             in.phone_state=exchange.state();in.phone_fresh=exchange.fresh(millis());
             if(in.phone_fresh)in.phone=exchange.snapshot();
         }
@@ -85,8 +93,15 @@ ConnectivityStatus connectivity_manager_status(){
     return {connectivity_select(ConnectivityScope::Internet,in),connectivity_select(ConnectivityScope::LocalNetwork,in),
         in.phone_fresh,in.phone_generation,in.phone_state,in.phone};
 }
+uint32_t connectivity_manager_reserve_https(const char* tool,const char* host){
+    auto status=connectivity_manager_status();
+    if(!status.internet.usable()||status.internet.gateway!=ConnectivityGateway::BlePhone||
+       !phone_relay::public_host(host)||!network_access_external(tool,host,"HTTPS"))return 0;
+    if(std::strlen(host)>smart_link_manager_status().frame_limit-phone_gateway::header_bytes)return 0;
+    return phone_relay_reserve(status.phone_generation,smart_link_manager_status().frame_limit);
+}
 bool connectivity_manager_refresh_phone(){
-    return phone_available(exchange.generation())&&exchange.refresh(millis());
+    return !phone_relay_busy()&&phone_available(exchange.generation())&&exchange.refresh(millis());
 }
 const char* connectivity_route_name(ConnectivityRoute route){
     using R=ConnectivityReadiness;
@@ -99,7 +114,6 @@ const char* connectivity_route_name(ConnectivityRoute route){
         case R::PhoneStatusUnknown:return "Phone status unknown";
         case R::PhoneNoInternet:return "Phone Internet unavailable";
         case R::PhoneRelayUnavailable:return "Phone relay not offered";
-        case R::PhoneRelayPending:return "Phone relay pending";
         default:return "No gateway";
     }
 }

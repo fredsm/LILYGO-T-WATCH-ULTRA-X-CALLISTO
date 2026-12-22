@@ -7,6 +7,10 @@
 #include "gps_manager.h"
 #include "location_manager.h"
 #include "network_access.h"
+#include "connectivity_manager.h"
+#include "phone_relay.h"
+#include "phone_https.h"
+#include "ble_smart_link_manager.h"
 #include <Arduino.h>
 #include "tls_policy.h"
 #include <esp_timer.h>
@@ -57,7 +61,9 @@ struct Point {
     Point(double latitude=0,double longitude=0):lat(latitude),lon(longitude){}
 };
 struct LocationBlob {uint32_t magic=0x57574c01;int32_t lat_e4=0,lon_e4=0;};
-Point last_location,last_attempt,deferred_point;
+Point last_location,last_attempt,deferred_point,phone_pending_point;
+bool phone_pending=false;uint32_t phone_pending_at=0;
+struct FetchRequest {Point point;uint32_t phone_token;};
 bool have_location=false,have_stored_location=false;
 LocationBlob stored_location;
 bool valid_location(double lat,double lon){return std::isfinite(lat)&&std::isfinite(lon)&&fabs(lat)<=90&&fabs(lon)<=180;}
@@ -75,7 +81,7 @@ void remember(Point p){
     prefs.end();
 }
 void gps_note(const char* text){gps_notice=text;gps_notice_at=millis();}
-bool lookup_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
+bool lookup_allowed(){return network_access_enabled()&&(radio_mode_allows(RadioKind::Wifi)||(radio_mode_allows(RadioKind::Bluetooth)&&smart_link_manager_enabled()))&&!radio_manager_stats().suspended;}
 // Verified HTTPS, bounded PSRAM response, no redirects or insecure fallback.
 Status fetch_verified(const char* url,UiEvent& e){
     esp_http_client_config_t cfg{};
@@ -115,43 +121,65 @@ Status fetch_verified(const char* url,UiEvent& e){
 }
 void fetch_task(void* data){
     tw_memory::stack_enter(MemoryOwner::Weather,8192);
-    Point point=*static_cast<Point*>(data);delete static_cast<Point*>(data);
+    auto request=*static_cast<FetchRequest*>(data);delete static_cast<FetchRequest*>(data);
+    Point point=request.point;
     UiEvent e;e.kind=UiEventKind::Weather;e.weather.done=true;
-    WifiTemporaryLease lease;
-    auto result=wifi_manager_open_temporary(RadioJob::Weather,lease);
-    switch(result){
-        case WifiTemporaryResult::Disabled:e.weather.status=WifiDisabled;break;
-        case WifiTemporaryResult::Busy:e.weather.status=WifiBusy;break;
-        case WifiTemporaryResult::NoCredentials:e.weather.status=NoCredentials;break;
-        case WifiTemporaryResult::Timeout:e.weather.status=WifiTimeout;break;
-        case WifiTemporaryResult::Connected:{
-            if(!network_access_external("Weather",host,"HTTPS")){e.weather.status=InternetOff;break;}
-            if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended){e.weather.status=WifiDisabled;break;}
-            post(Requesting,false);
-            char url[448];
-            snprintf(url,sizeof(url),"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-                "&current=temperature_2m,relative_humidity_2m,surface_pressure"
-                "&daily=temperature_2m_max,temperature_2m_min,rain_sum,showers_sum,precipitation_probability_max,wind_gusts_10m_max,weather_code"
-                "&timezone=auto&forecast_days=4",point.lat,point.lon);
-            e.weather.status=fetch_verified(url,e);
-            if(e.weather.status==Success){
-                e.weather.saved_at=millis();e.weather.saved_epoch=epoch_now();
-                persist(e.weather.sample,e.weather.saved_epoch);
-            }
-            break;
+    char url[448];
+    snprintf(url,sizeof(url),"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+        "&current=temperature_2m,relative_humidity_2m,surface_pressure"
+        "&daily=temperature_2m_max,temperature_2m_min,rain_sum,showers_sum,precipitation_probability_max,wind_gusts_10m_max,weather_code"
+        "&timezone=auto&forecast_days=4",point.lat,point.lon);
+    if(request.phone_token){
+        constexpr size_t cap=8193;
+        auto* body=static_cast<char*>(tw_memory::allocate(MemoryOwner::Weather,cap));
+        post(Requesting,false);
+        if(!body){phone_relay_release(request.phone_token);e.weather.status=ParseError;}
+        else{
+            int code=0;
+            auto result=phone_https_get(request.phone_token,host,url+std::strlen("https://api.open-meteo.com"),body,cap,code);
+            e.value=code;
+            e.weather.status=result==PhoneHttpsResult::Ok?(weather_parse_response(body,e.weather.sample)?Success:ParseError):
+                result==PhoneHttpsResult::Http?HttpError:result==PhoneHttpsResult::Invalid?ParseError:TlsHttpError;
+            tw_memory::release(MemoryOwner::Weather,body,cap);
         }
+    }else{
+        WifiTemporaryLease lease;
+        auto result=wifi_manager_open_temporary(RadioJob::Weather,lease);
+        switch(result){
+            case WifiTemporaryResult::Disabled:e.weather.status=WifiDisabled;break;
+            case WifiTemporaryResult::Busy:e.weather.status=WifiBusy;break;
+            case WifiTemporaryResult::NoCredentials:e.weather.status=NoCredentials;break;
+            case WifiTemporaryResult::Timeout:e.weather.status=WifiTimeout;break;
+            case WifiTemporaryResult::Connected:{
+                if(!network_access_external("Weather",host,"HTTPS")){e.weather.status=InternetOff;break;}
+                if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended){e.weather.status=WifiDisabled;break;}
+                post(Requesting,false);e.weather.status=fetch_verified(url,e);break;
+            }
+        }
+        wifi_manager_close_temporary(lease);
     }
-    wifi_manager_close_temporary(lease);
+    if(e.weather.status==Success&&network_access_enabled()){
+        e.weather.saved_at=millis();e.weather.saved_epoch=epoch_now();persist(e.weather.sample,e.weather.saved_epoch);
+    }else if(!network_access_enabled())e.weather.status=InternetOff;
     event_publish(e);
     tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);
 }
-bool launch(Point location){
-    if(worker_running)return false;
-    auto* point=new(std::nothrow) Point(location);
-    if(!point){status="Out of memory";return false;}
-    status="Connecting WiFi";
+bool launch(Point location,bool allow_wait=true){
+    if(worker_running||!lookup_allowed())return false;
+    auto route=connectivity_manager_status();uint32_t token=0;
+    if(route.internet.gateway==ConnectivityGateway::BlePhone&&route.internet.usable()){
+        token=connectivity_manager_reserve_https("Weather",host);
+        if(!token){status="Phone relay busy";return false;}
+    }else if(allow_wait&&route.phone_generation&&route.internet.readiness==ConnectivityReadiness::PhoneStatusUnknown){
+        connectivity_manager_refresh_phone();phone_pending=true;phone_pending_at=millis();phone_pending_point=location;
+        status="Checking phone network";return true;
+    }else if(!radio_mode_allows(RadioKind::Wifi)){status=connectivity_route_name(route.internet);return false;}
+    if(token&&!tw_memory::optional_stack_ready(8192,false)){phone_relay_release(token);status="Out of memory";return false;}
+    auto* point=new(std::nothrow) FetchRequest{location,token};
+    if(!point){phone_relay_release(token);status="Out of memory";return false;}
+    status=token?"Connecting phone":"Connecting WiFi";
     if(watch_tasks::start_background(fetch_task,"weather",8192,point)!=pdPASS){
-        delete point;status="Worker unavailable";return false;
+        delete point;phone_relay_release(token);status="Worker unavailable";return false;
     }
     worker_running=true;attempted=true;last_attempt=location;last_attempt_success=false;
     return true;
@@ -174,7 +202,8 @@ void got_fix(const GpsSnapshot& fix){
     // refetch at the new position only if it moved materially (about 1 km)
     // or there was no successful prior lookup. Never overlap HTTP workers.
     if(!attempted||materially_different(last_attempt,point)||(!worker_running&&!last_attempt_success)){
-        if(worker_running){deferred_point=point;deferred_fresh=true;}
+        if(phone_pending){phone_pending_point=point;}
+        else if(worker_running){deferred_point=point;deferred_fresh=true;}
         else if(lookup_allowed())launch(point);
     }
 }
@@ -196,10 +225,10 @@ void weather_init(){
     p.end();same_boot=false;if(s_sample.valid)status="Cached";
 }
 bool weather_fetch_async(){
-    if(worker_running||waiting_gps||deferred_fresh)return false;
+    if(worker_running||waiting_gps||deferred_fresh||phone_pending)return false;
     gps_notice="";attempted=false;last_attempt_success=false;
     if(!network_access_enabled()){network_access_external("Weather",host,"HTTPS");status="Internet OFF";return false;}
-    if(!radio_mode_allows(RadioKind::Wifi)){status="WiFi OFF";return false;}
+    if(!lookup_allowed()){status="No permitted gateway";return false;}
     if(radio_job_busy()||radio_manager_stats().suspended){status="Radio busy";return false;}
     GpsSnapshot fix;
     if(ready(fix)){auto point=from_fix(fix);remember(point);return launch(point);}
@@ -222,6 +251,14 @@ bool weather_fetch_async(){
 }
 void weather_bg_tick(){
     if(!ui_task_is_owner())return;
+    if(phone_pending){
+        auto route=connectivity_manager_status();
+        if(!lookup_allowed()){phone_pending=false;status="Refresh cancelled";}
+        else if(route.internet.readiness!=ConnectivityReadiness::PhoneStatusUnknown||
+                uint32_t(millis()-phone_pending_at)>=phone_gateway::request_timeout_ms){
+            phone_pending=false;launch(phone_pending_point,false);
+        }
+    }
     if(waiting_gps){
         if(!lookup_allowed()||!radio_mode_allows(RadioKind::Gps)||!gps_manager_has_owner(GpsClient::Weather))
             stop_wait("GPS cancelled","Refresh cancelled");
@@ -252,7 +289,7 @@ void weather_bg_tick(){
         if(deferred_fresh){deferred_fresh=false;if(lookup_allowed())launch(deferred_point);}
     }
 }
-bool weather_is_fetching(){return worker_running||waiting_gps||deferred_fresh;}
+bool weather_is_fetching(){return worker_running||waiting_gps||deferred_fresh||phone_pending;}
 const char* weather_gps_status_text(){
     if(waiting_gps){unsigned elapsed=uint32_t(millis()-gps_started)/1000;snprintf(gps_progress,sizeof(gps_progress),"GPS seeking %u:%02u",elapsed/60,elapsed%60);return gps_progress;}
     return uint32_t(millis()-gps_notice_at)<gps_notice_ms?gps_notice:"";

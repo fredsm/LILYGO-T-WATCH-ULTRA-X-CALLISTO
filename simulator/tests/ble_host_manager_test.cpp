@@ -4,6 +4,8 @@
 #include "../../src/ble_smart_link_gatt.h"
 #include "../../src/ble_smart_link_manager.h"
 #include "../../src/connectivity_manager.h"
+#include "../../src/phone_relay.h"
+#include "../../src/phone_http_response.h"
 #include "../../src/ble_link_power.h"
 #include "../../src/mouse_hid.h"
 #include "hardware.hpp"
@@ -21,6 +23,7 @@ extern "C" uint32_t lv_tick_get(){return ticks;}
 bool wifi_beacon_active(){return false;}
 static bool internet_policy=false,wifi_connected_fixture=false;
 bool network_access_enabled(){return internet_policy;}
+bool network_access_external(const char*,const char*,const char*){return internet_policy;}
 bool wifi_manager_connected(){return wifi_connected_fixture;}
 bool wifi_manager_powered(){return wifi_connected_fixture;}
 bool radio_control_driver_busy(){return false;}
@@ -783,10 +786,10 @@ int main(){
     inputs.busy=true;CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::Busy);inputs.busy=false;
     inputs.wifi_allowed=false;inputs.ble_allowed=inputs.phone_enabled=true;
     CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::WaitingForPhone);
-    inputs.phone_generation=7;inputs.phone_fresh=true;inputs.phone_state=PGState::Ready;
+    inputs.phone_generation=7;inputs.phone_frame_limit=64;inputs.phone_fresh=true;inputs.phone_state=PGState::Ready;
     inputs.phone={phone_gateway::TcpRelay,uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Cellular)};
     auto candidate=connectivity_select(Scope::Internet,inputs);
-    CHECK(candidate.gateway==Gateway::BlePhone&&candidate.readiness==Ready::PhoneRelayPending&&!candidate.usable());
+    CHECK(candidate.gateway==Gateway::BlePhone&&candidate.readiness==Ready::Ready&&candidate.usable());
     CHECK(connectivity_select(Scope::LocalNetwork,inputs).gateway==Gateway::None);
     inputs.wifi_allowed=true;CHECK(connectivity_select(Scope::Internet,inputs).gateway==Gateway::Wifi);
     inputs.wifi_connected=false;inputs.internet=false;CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::InternetDisabled);
@@ -818,6 +821,45 @@ int main(){
     CHECK(exchange.state()==PGState::Queued&&!exchange.fresh(1));
     exchange.tick(phone_gateway::request_timeout_ms);
     CHECK(exchange.state()==PGState::TimedOut&&!exchange.request(msg,sizeof(msg)));
+    // Stage 5D: one stream, bounded open/write/read/close and correlated replies.
+    using Op=phone_relay::Op;phone_relay::Exchange relay;
+    CHECK(phone_relay::public_host("api.open-meteo.com")&&!phone_relay::public_host("127.0.0.1")&&
+        !phone_relay::public_host("router.local")&&!phone_relay::public_host("bad@site.com"));
+    auto relay_token=relay.reserve(5,64);CHECK(relay_token&&!relay.reserve(5,64));
+    const uint8_t hostname[]={'a','.','i','o'};
+    CHECK(!relay.submit(relay_token,Op::Write,hostname,sizeof(hostname),0));
+    CHECK(relay.submit(relay_token,Op::Open,hostname,sizeof(hostname),0));
+    auto relay_reply=[&](Op op,uint16_t id,const uint8_t* b,size_t count){
+        return phone_gateway::encode(msg,sizeof(msg),PGKind::Reply,phone_relay::service,uint8_t(op),id,b,count);
+    };
+    uint8_t ok[]={0},reply_bytes[64]{};
+    n=relay.request(msg,sizeof(msg));CHECK(n==12&&msg[2]==phone_relay::service);
+    relay.sent(2);n=relay_reply(Op::Open,2,ok,1);relay.receive(msg,n);
+    CHECK(relay.take(relay_token,reply_bytes,sizeof(reply_bytes))==1&&relay.opened);
+    CHECK(relay.submit(relay_token,Op::Write,hostname,4,1));relay.sent(3);
+    n=relay_reply(Op::Write,2,ok,1);relay.receive(msg,n);CHECK(!relay.take(relay_token,reply_bytes,sizeof(reply_bytes)));
+    n=relay_reply(Op::Write,3,ok,1);relay.receive(msg,n);CHECK(relay.take(relay_token,reply_bytes,sizeof(reply_bytes))==1);
+    uint8_t read_size[]={2,0};CHECK(relay.submit(relay_token,Op::Read,read_size,2,2));relay.sent(4);
+    uint8_t data_reply[]={0,33,44};n=relay_reply(Op::Read,4,data_reply,3);relay.receive(msg,n);
+    CHECK(relay.take(relay_token,reply_bytes,sizeof(reply_bytes))==3&&reply_bytes[2]==44);
+    CHECK(relay.submit(relay_token,Op::Close,nullptr,0,3));relay.sent(5);
+    n=relay_reply(Op::Close,5,ok,1);relay.receive(msg,n);CHECK(relay.take(relay_token,reply_bytes,sizeof(reply_bytes))==1&&!relay.opened);
+    relay.release(relay_token);auto relay_token2=relay.reserve(5,64);CHECK(relay_token2&&relay_token2!=relay_token&&relay.id==5);
+    CHECK(relay.submit(relay_token2,Op::Open,hostname,4,10));relay.tick(10+phone_gateway::request_timeout_ms);
+    CHECK(relay.take(relay_token2,reply_bytes,sizeof(reply_bytes))==-1);
+    relay.reset(6,64);CHECK(!relay.token&&relay.id==1);
+    // Strict HTTP response handling including chunked, length and truncation.
+    auto parse_http=[](const char* response,int ending,char* out,size_t cap,int& status){
+        size_t pos=0,size=strlen(response);
+        return phone_http_response([&]()->int{return pos<size?(unsigned char)response[pos++]:ending;},out,cap,status);
+    };
+    char http[32];int status_code=0;
+    CHECK(parse_http("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",-1,http,sizeof(http),status_code)==PhoneHttpsResult::Ok&&strcmp(http,"abc")==0);
+    CHECK(parse_http("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n",-1,http,sizeof(http),status_code)==PhoneHttpsResult::Ok);
+    CHECK(parse_http("HTTP/1.0 200 OK\r\n\r\nabc",-1,http,sizeof(http),status_code)==PhoneHttpsResult::Invalid);
+    CHECK(parse_http("HTTP/1.0 200 OK\r\n\r\nabc",-2,http,sizeof(http),status_code)==PhoneHttpsResult::Ok);
+    CHECK(parse_http("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc",-1,http,sizeof(http),status_code)==PhoneHttpsResult::Invalid);
+    CHECK(parse_http("HTTP/1.1 302 Found\r\n\r\n",-1,http,sizeof(http),status_code)==PhoneHttpsResult::Http&&status_code==302);
     // The feature cannot be requested independently of the trusted duplex session.
     auto invalid_cap=local_capabilities();invalid_cap.features|=GatewayServices;
     encode_capabilities(client_caps,invalid_cap);CHECK(!decode_capabilities(client_caps,sizeof(client_caps),decoded));
@@ -859,7 +901,21 @@ int main(){
     body[1]=phone_gateway::TcpRelay;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated);
     n=pack(PGKind::Reply,3,body,sizeof(body));frag_n=encode_fragment(gateway_fragment,4,0,uint16_t(n),msg);
     CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
-    cs=connectivity_manager_status();CHECK(cs.internet.gateway==Gateway::BlePhone&&cs.internet.readiness==Ready::PhoneRelayPending&&!cs.internet.usable());
+    cs=connectivity_manager_status();CHECK(cs.internet.gateway==Gateway::BlePhone&&cs.internet.readiness==Ready::Ready&&cs.internet.usable());
+    // GATT fallback uses the same relay envelope, no separate protocol.
+    auto gatt_stream=connectivity_manager_reserve_https("Weather","a.io");CHECK(gatt_stream);
+    CHECK(phone_relay_submit(gatt_stream,Op::Open,hostname,4));gateway_tick();gateway_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==4&&phone_gateway::decode(output.bytes+fragment_header_bytes,output.length-fragment_header_bytes,ph)&&ph.service==2&&ph.operation==1);
+    smart_gatt_sim_ack(phone,Channel::Data);gateway_tick();
+    n=relay_reply(Op::Open,2,ok,1);frag_n=encode_fragment(gateway_fragment,5,0,uint16_t(n),msg);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
+    CHECK(phone_relay_take(gatt_stream,reply_bytes,sizeof(reply_bytes))==1);
+    CHECK(phone_relay_submit(gatt_stream,Op::Close,nullptr,0));gateway_tick();gateway_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==5&&phone_gateway::decode(output.bytes+fragment_header_bytes,output.length-fragment_header_bytes,ph)&&ph.service==2&&ph.operation==4);
+    smart_gatt_sim_ack(phone,Channel::Data);gateway_tick();
+    n=relay_reply(Op::Close,3,ok,1);frag_n=encode_fragment(gateway_fragment,6,0,uint16_t(n),msg);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
+    CHECK(phone_relay_take(gatt_stream,reply_bytes,sizeof(reply_bytes))==1);phone_relay_release(gatt_stream);
     // Disconnect and re-negotiate CoC. No prior service state survives.
     CHECK(smart_link_manager_yield());gateway_tick();CHECK(!connectivity_manager_status().phone_generation);
     ticks+=20001;gateway_tick();CHECK(smart_gatt_persistent());
@@ -870,11 +926,22 @@ int main(){
     CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&le16(returned)==2&&
         phone_gateway::decode(returned+4,result_len-4,ph)&&ph.kind==PGKind::Request&&ph.id==2);
     cs=connectivity_manager_status();CHECK(cs.phone_generation!=previous_phone_generation&&!cs.phone_fresh);
-    body[1]=0;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Wifi);
+    body[1]=phone_gateway::TcpRelay;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Wifi);
     n=pack(PGKind::Reply,2,body,sizeof(body));uint8_t service_record[max_frame_bytes+4]{};
     put16(service_record,2);put16(service_record+2,uint16_t(n));memcpy(service_record+4,msg,n);
     CHECK(smart_coc_sim_receive(phone,service_record,n+4));gateway_tick();
-    cs=connectivity_manager_status();CHECK(cs.phone_fresh&&cs.phone.network==body[3]&&!cs.internet.usable());
+    cs=connectivity_manager_status();CHECK(cs.phone_fresh&&cs.phone.network==body[3]&&cs.internet.usable());
+    auto stream=connectivity_manager_reserve_https("Weather","a.io");CHECK(stream&&phone_relay_limit(stream)==64);
+    CHECK(phone_relay_submit(stream,Op::Open,hostname,4));gateway_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&phone_gateway::decode(returned+4,result_len-4,ph)&&ph.service==2&&ph.operation==1&&ph.id==2);
+    n=relay_reply(Op::Open,2,ok,1);put16(service_record,3);put16(service_record+2,uint16_t(n));memcpy(service_record+4,msg,n);
+    CHECK(smart_coc_sim_receive(phone,service_record,n+4));gateway_tick();
+    CHECK(phone_relay_take(stream,reply_bytes,sizeof(reply_bytes))==1);
+    CHECK(phone_relay_submit(stream,Op::Close,nullptr,0));gateway_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&phone_gateway::decode(returned+4,result_len-4,ph)&&ph.service==2&&ph.operation==4&&ph.id==3);
+    n=relay_reply(Op::Close,3,ok,1);put16(service_record,4);put16(service_record+2,uint16_t(n));memcpy(service_record+4,msg,n);
+    CHECK(smart_coc_sim_receive(phone,service_record,n+4));gateway_tick();
+    CHECK(phone_relay_take(stream,reply_bytes,sizeof(reply_bytes))==1);phone_relay_release(stream);
     ticks+=phone_gateway::status_fresh_ms;gateway_tick();CHECK(!connectivity_manager_status().phone_fresh&&smart_gatt_persistent());
     // A legacy persistent peer that does not echo the new feature stays
     // online and receives no gateway request, so its Stage 4 app is intact.
