@@ -76,6 +76,8 @@ static void pairing_refresh(lv_timer_t*){
     if(!bluetooth_screen_pairing_visible())return;
     if(!bluetooth_screen_pairing_allowed()){pairing_close();return;}
     const auto s=smart_gatt_snapshot();
+    const bool duplex=(s.diagnostics.transport.features&smart_link::DuplexRecords)!=0;
+    const bool test=s.state==SmartGattState::Ready&&duplex&&(s.diagnostics.transport.phase==smart_link::Phase::Active||s.diagnostics.transport.phase==smart_link::Phase::CocActive);
     const char* message="";
     switch(s.state){
         case SmartGattState::Advertising:message="Connect from Android\nLook for CALLISTO";break;
@@ -87,9 +89,9 @@ static void pairing_refresh(lv_timer_t*){
             switch(s.diagnostics.transport.phase){
                 case smart_link::Phase::AwaitHello:message="Secure test session ready\nWaiting for Hello";break;
                 case smart_link::Phase::AwaitSelection:message="Capabilities negotiated\nSelect transport";break;
-                case smart_link::Phase::Active:message="GATT fallback ready\nEcho test only";break;
+                case smart_link::Phase::Active:message=duplex?"GATT fallback ready\nDuplex test":"GATT fallback ready\nEcho test only";break;
                 case smart_link::Phase::AwaitCoc:message="CoC selected\nWaiting for phone socket";break;
-                case smart_link::Phase::CocActive:message="L2CAP CoC ready\nEcho test only";break;
+                case smart_link::Phase::CocActive:message=duplex?"L2CAP CoC ready\nDuplex test":"L2CAP CoC ready\nEcho test only";break;
             }
             break;
         case SmartGattState::Stopping:message="Stopping Bluetooth setup...";break;
@@ -103,11 +105,14 @@ static void pairing_refresh(lv_timer_t*){
         else lv_label_set_text(pairing_number,"");
         shown_generation=s.generation;shown_number=s.number;shown_state=s.state;shown_end=s.end;
         const bool confirm=s.state==SmartGattState::Compare||s.state==SmartGattState::BondApproval;
-        if(confirm)lv_obj_clear_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(lv_obj_get_child(pairing_accept,0),test?"Send test":"Confirm");
+        if(confirm||test)lv_obj_clear_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(lv_obj_get_child(pairing_cancel,0),
             s.state==SmartGattState::Ended||s.state==SmartGattState::Idle?"Close":s.state==SmartGattState::Ready?"Stop":"Cancel");
     }
+    if(test&&!smart_link_can_send(s.generation))lv_obj_add_state(pairing_accept,LV_STATE_DISABLED);
+    else lv_obj_remove_state(pairing_accept,LV_STATE_DISABLED);
     const auto& d=s.diagnostics;const auto& t=d.transport;const auto& old=shown_diag.transport;
     const bool coc=t.selected==smart_link::Transport::Coc;
     const auto& c=d.coc;const auto& oc=shown_diag.coc;
@@ -172,7 +177,12 @@ static bool create_pairing_dialog(){
     lv_label_set_text(pairing_details,"");lv_obj_align(pairing_details,LV_ALIGN_CENTER,0,0);
     lv_obj_align(pairing_time,LV_ALIGN_CENTER,0,48);
     pairing_accept=pairing_button(pairing_cover,"Confirm",140,-77,111,[](lv_event_t*){
-        if(bluetooth_screen_pairing_allowed())smart_gatt_confirm(shown_generation,shown_number,true);
+        if(bluetooth_screen_pairing_allowed()){
+            if(shown_state==SmartGattState::Ready){
+                const uint8_t fixture[]={0xa5};
+                smart_link_send(shown_generation,fixture,sizeof(fixture));
+            }else smart_gatt_confirm(shown_generation,shown_number,true);
+        }
         pairing_refresh(nullptr);
     });
     pairing_cancel=pairing_button(pairing_cover,"Cancel",140,77,111,[](lv_event_t*){

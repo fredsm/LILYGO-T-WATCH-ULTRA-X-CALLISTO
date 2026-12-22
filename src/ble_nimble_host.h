@@ -22,6 +22,12 @@ using BleReportSink=void(*)(const BleAdvertisement&);
 bool ble_host_start(BleReportSink sink);
 bool ble_host_stop();
 bool ble_host_ready();
+// One optional coalesced work callback for the exclusive data transport.
+// Register/post on UI; run on the native host. The host owns event lifetime
+// and releases it after task exit, before port deinit/manual ON restoration.
+using BleHostWork=void(*)();
+bool ble_host_register_work(BleHostWork callback);
+void ble_host_post_work();
 bool ble_host_scan_start();
 bool ble_host_scan_stop();
 bool ble_host_scanning();

@@ -19,6 +19,7 @@ unsigned sim_connections=0;
 uint16_t sim_authenticated=0xffff;
 BleIntervalSink interval_sink=nullptr;
 BleReportSink sink=nullptr;
+BleHostWork work_callback=nullptr;
 }
 BleIntervalRequest sim_link_request{};
 int sim_link_error=0;
@@ -29,9 +30,11 @@ bool ble_host_start(BleReportSink cb){
 }
 bool ble_host_stop(){
     if(fail_stop){ready=false;stop_pending=true;radio_note_failure(RadioFailure::Driver,"NimBLE simulated stop");return false;}
-    ready=scanning=sim_ble_active=stop_pending=adv=false;sink=nullptr;interval_sink=nullptr;sim_connections=0;sim_authenticated=0xffff;return true;
+    ready=scanning=sim_ble_active=stop_pending=adv=false;sink=nullptr;interval_sink=nullptr;work_callback=nullptr;sim_connections=0;sim_authenticated=0xffff;return true;
 }
 bool ble_host_ready(){return ready&&sim_ble_active;}
+bool ble_host_register_work(BleHostWork cb){if(!ble_host_ready()||!cb||work_callback)return false;work_callback=cb;return true;}
+void ble_host_post_work(){if(ble_host_ready()&&work_callback)work_callback();}
 bool ble_host_scan_start(){
     if(!ble_host_ready()||fail_scan){radio_note_failure(RadioFailure::Driver,"NimBLE simulated scan");return false;}
     scanning=true;return true;
@@ -90,7 +93,13 @@ struct ble_gap_event_listener monitor{};
 // Do not attach to a controller created by a second host.
 bool controller_owned=false;
 struct ble_hs_stop_listener stop_listener{};
-struct ble_npl_event stop_event{};
+struct ble_npl_event stop_event{},work_event{};
+std::atomic<BleHostWork> work_callback{nullptr};
+bool work_up=false;
+void work_marker(ble_npl_event*){
+    const auto cb=work_callback.load();
+    if(ready&&!stopping&&cb)cb();
+}
 
 void reset_cb(int){ready=false;scanning=false;connections=0;}
 int monitor_cb(struct ble_gap_event* ev,void*){
@@ -155,6 +164,13 @@ bool checked(int result,const char* stage){
 }
 
 bool ble_host_ready(){return ready&&!stopping;}
+bool ble_host_register_work(BleHostWork cb){
+    if(!ble_host_ready()||!cb||work_up)return false;
+    ble_npl_event_init(&work_event,work_marker,nullptr);work_up=true;work_callback=cb;return true;
+}
+void ble_host_post_work(){
+    if(ble_host_ready()&&work_up)ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&work_event);
+}
 bool ble_host_scanning(){return scanning&&ble_host_ready();}
 bool ble_host_stop(){
     ready=false;scanning=false;stopping=true;
@@ -174,6 +190,7 @@ bool ble_host_stop(){
         }
     }
     // Never free host memory while the host task is still using it.
+    if(work_up){work_callback=nullptr;ble_npl_event_deinit(&work_event);work_up=false;}
     if(event_up){ble_npl_event_deinit(&stop_event);event_up=false;}
     if(listener_up){ble_gap_event_listener_unregister(&monitor);listener_up=false;}
     if(port_up){

@@ -166,7 +166,8 @@ int main(){
     caps[0]=2;CHECK(!smart_link::decode_capabilities(caps,sizeof(caps),decoded));caps[0]=1;
     caps[4]=3;CHECK(!smart_link::decode_capabilities(caps,sizeof(caps),decoded));caps[4]=1;
     const uint8_t fallback_caps[]={1,0,12,0,3,0,0,1,0,0,0,0};
-    const uint8_t coc_caps[]={1,0,12,0,7,0,0,1,0x81,0,0,0};
+    const uint8_t coc_caps[]={1,0,12,0,15,0,0,1,0x81,0,0,0};
+    const uint8_t duplex_fallback_caps[]={1,0,12,0,11,0,0,1,0,0,0,0};
     smart_link::encode_capabilities(caps,smart_link::local_capabilities());
     CHECK(!memcmp(caps,fallback_caps,sizeof(caps))&&smart_link::decode_capabilities(caps,sizeof(caps),decoded));
     const uint8_t hello[]={1,1,1,0,0,0};
@@ -265,8 +266,8 @@ int main(){
     const uint8_t gatt[]={uint8_t(Transport::Gatt)};
     const size_t select_len=encode_control(select_msg,Opcode::SelectTransport,2,gatt,sizeof(gatt));
     Packet output{};
-    auto approve=[&](){
-        if(!smart_gatt_start())return false;
+    auto approve=[&](bool diagnostic=true){
+        if(!smart_gatt_start(diagnostic))return false;
         smart_gatt_sim_connect(phone);smart_gatt_tick(true);
         smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
         return smart_gatt_confirm(smart_gatt_snapshot().generation,0,true);
@@ -275,13 +276,13 @@ int main(){
         smart_gatt_sim_subscribe(phone,Channel::Control,true);
         smart_gatt_sim_subscribe(phone,Channel::Data,true);
     };
-    auto make_hello=[&](uint16_t limit){
-        auto local=local_capabilities();local.max_frame=limit;
+    auto make_hello=[&](uint16_t limit,bool duplex=false){
+        auto local=local_capabilities(false,duplex);local.max_frame=limit;
         encode_capabilities(client_caps,local);
         return encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
     };
-    auto negotiate=[&](uint16_t limit){
-        subscribe_both();const auto len=make_hello(limit);
+    auto negotiate=[&](uint16_t limit,bool duplex=false){
+        subscribe_both();const auto len=make_hello(limit,duplex);
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,len)!=W::Accepted)return false;
         smart_gatt_tick(true);
         if(!smart_gatt_sim_indication(output)||output.channel!=Channel::Control||
@@ -402,8 +403,8 @@ int main(){
 
     // Stage 3A-C: GATT negotiates a single secure CoC on the *same* handle.
     // The host confirmation, not the UI tick or a write response, gates open.
-    auto select_coc=[&](uint16_t limit){
-        subscribe_both();auto cap=local_capabilities(true);cap.max_frame=limit;
+    auto select_coc=[&](uint16_t limit,bool duplex=false){
+        subscribe_both();auto cap=local_capabilities(true,duplex);cap.max_frame=limit;
         encode_capabilities(client_caps,cap);
         const auto hello_n=encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,hello_n)!=W::Accepted)return false;
@@ -418,8 +419,8 @@ int main(){
                hdr.opcode==Opcode::Status&&output.bytes[7]==uint8_t(Transport::Coc)&&
                le16(output.bytes+8)==limit;
     };
-    auto open_coc=[&](uint16_t limit,uint16_t mtu=coc_mtu){
-        if(!approve()||!select_coc(limit))return false;
+    auto open_coc=[&](uint16_t limit,uint16_t mtu=coc_mtu,bool duplex=false,bool diagnostic=true){
+        if(!approve(diagnostic)||!select_coc(limit,duplex))return false;
         smart_gatt_sim_ack(phone,Channel::Control);
         // Socket might arrive before the UI sees the indication confirmation.
         if(!smart_coc_sim_connect(phone,mtu))return false;
@@ -444,12 +445,13 @@ int main(){
     smart_coc_sim_credit(false);
     CHECK(smart_coc_sim_receive(phone,record+2+coc_mtu,sizeof(record)-2-coc_mtu));
     CHECK(!smart_coc_sim_take_tx(returned,sizeof(returned),result_len));
-    CHECK(!smart_coc_sim_receive(phone,record,1)); // no receive credit until TX unstalls
+    CHECK(!smart_coc_sim_receive(phone,record,1)); // unread complete record holds its credit
+    smart_gatt_tick(true); // UI echo queues TX through the generic slots
     CHECK(smart_coc_stats().stalls==1&&smart_coc_stats().tx_frames==0);
     smart_coc_sim_credit(true);
     CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==sizeof(record)&&!memcmp(record,returned,result_len));
     CHECK(smart_coc_stats().rx_frames==1&&smart_coc_stats().tx_frames==1&&smart_coc_stats().tx_bytes==max_frame_bytes);
-    make_record(2,1);CHECK(smart_coc_sim_receive(phone,record,5));
+    make_record(2,1);CHECK(smart_coc_sim_receive(phone,record,5));smart_gatt_tick(true);
     CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==5&&!memcmp(record,returned,5));
     CHECK(!smart_coc_sim_receive(phone,record,5));smart_gatt_tick(true); // duplicate ID
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::CocFailed&&
@@ -465,7 +467,7 @@ int main(){
     encode_control(select_msg,Opcode::SelectTransport,2,gatt,sizeof(gatt));
     // CoC admission/allocation failure leaves GATT fully operational.
     smart_coc_sim_fail_register(true);CHECK(approve());
-    CHECK(smart_gatt_capabilities(phone,caps)&&!memcmp(caps,fallback_caps,sizeof(caps))&&negotiate(37)&&echo(1,37));
+    CHECK(smart_gatt_capabilities(phone,caps)&&!memcmp(caps,duplex_fallback_caps,sizeof(caps))&&negotiate(37)&&echo(1,37));
     smart_gatt_stop();smart_coc_sim_fail_register(false);
     CHECK(open_coc(37));make_record(1,38);
     CHECK(!smart_coc_sim_receive(phone,record,42));smart_gatt_tick(true);
@@ -473,21 +475,79 @@ int main(){
     CHECK(open_coc(37));make_record(1,37);CHECK(smart_coc_sim_receive(phone,record,3));
     ticks+=step_timeout_ms+1;smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TransportTimeout);
-    CHECK(open_coc(37));make_record(1,37);smart_coc_sim_credit(false);CHECK(smart_coc_sim_receive(phone,record,41));
+    CHECK(open_coc(37));make_record(1,37);smart_coc_sim_credit(false);CHECK(smart_coc_sim_receive(phone,record,41));smart_gatt_tick(true);
     ticks+=step_timeout_ms+1;smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TransportTimeout&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     CHECK(open_coc(37));make_record(1,37);smart_coc_sim_fail_send(true);
-    CHECK(!smart_coc_sim_receive(phone,record,41));smart_gatt_tick(true);smart_coc_sim_fail_send(false);
+    CHECK(smart_coc_sim_receive(phone,record,41));smart_gatt_tick(true);smart_coc_sim_fail_send(false);
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().diagnostics.coc.fault==CocFault::Send);
     CHECK(open_coc(37));smart_coc_sim_disconnect();smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::CocFailed);
     CHECK(open_coc(37));smart_gatt_sim_subscribe(phone,Channel::Data,false);
     CHECK(!smart_coc_sim_receive(phone,record,41));smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::SubscriptionLost);
-    CHECK(open_coc(37));smart_coc_sim_credit(false);CHECK(smart_coc_sim_receive(phone,record,41));
+    CHECK(open_coc(37));smart_coc_sim_credit(false);CHECK(smart_coc_sim_receive(phone,record,41));smart_gatt_tick(true);
     radio_set_mode_policy(K::Bluetooth,M::Off);smart_coc_sim_credit(true);smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&!smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     radio_set_mode_policy(K::Bluetooth,M::Auto);
+    // Stage 3D-F: modern service-mode transport, independent IDs and RX/TX
+    // ownership. A blocked outgoing indication cannot release queued input.
+    using Io=SmartLinkIo;
+    CHECK(approve(false)&&negotiate(37,true));
+    auto link_token=smart_gatt_snapshot().generation;
+    CHECK((smart_gatt_snapshot().diagnostics.transport.features&DuplexRecords)!=0);
+    Frame inbound{};
+    CHECK(smart_link_send(link_token-1,fixture,1)==Io::NotReady);
+    CHECK(smart_link_receive(link_token,inbound)==Io::WouldBlock);
+    CHECK(smart_link_send(link_token,fixture,0)==Io::Invalid);
+    CHECK(smart_link_send(link_token,fixture,38)==Io::Invalid);
+    CHECK(smart_link_send(link_token,fixture,37)==Io::Accepted);
+    CHECK(smart_link_send(link_token,fixture,1)==Io::WouldBlock);
+    smart_gatt_tick(true);CHECK(smart_gatt_sim_indication(output));
+    CHECK(le16(output.bytes)==1&&le16(output.bytes+2)==0);
+    len=encode_fragment(fragment,99,0,15,fixture);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,fragment,len)==W::Accepted);
+    smart_gatt_sim_ack(phone,Channel::Data);smart_gatt_tick(true);
+    len=encode_fragment(fragment,99,14,15,fixture);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,fragment,len)==W::Accepted);smart_gatt_tick(true);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,fragment,len)==W::Busy);
+    smart_gatt_sim_ack(phone,Channel::Data);smart_gatt_tick(true);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,fragment,len)==W::Busy);
+    CHECK(smart_link_receive(link_token,inbound)==Io::Accepted&&inbound.id==99&&inbound.length==15&&!memcmp(inbound.bytes,fixture,15));
+    CHECK(smart_link_receive(link_token,inbound)==Io::WouldBlock);
+    smart_gatt_sim_ack(phone,Channel::Data);smart_gatt_tick(true);
+    CHECK(smart_link_send(link_token,fixture,1)==Io::Accepted);smart_gatt_tick(true);
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==2);
+    smart_gatt_stop();CHECK(smart_link_send(link_token,fixture,1)==Io::NotReady);
+
+    CHECK(open_coc(256,64,true,false));link_token=smart_gatt_snapshot().generation;
+    smart_coc_sim_credit(false);
+    CHECK(smart_link_send(link_token,fixture,256)==Io::Accepted);
+    CHECK(smart_link_send(link_token,fixture,1)==Io::WouldBlock);
+    // Incoming records are independent of a stalled TX. Two records may
+    // share one SDU; the second waits in the bounded tail for UI consumption.
+    make_record(89,3);put16(record+7,90);put16(record+9,2);record[11]=0x42;record[12]=0x43;
+    CHECK(smart_coc_sim_receive(phone,record,2));
+    CHECK(smart_coc_sim_receive(phone,record+2,11));
+    CHECK(!smart_coc_sim_receive(phone,record,1));
+    CHECK(smart_link_receive(link_token,inbound)==Io::Accepted&&inbound.id==89&&inbound.length==3&&!memcmp(inbound.bytes,fixture,3));
+    CHECK(!smart_coc_sim_receive(phone,record,1));
+    CHECK(smart_link_receive(link_token,inbound)==Io::Accepted&&inbound.id==90&&inbound.length==2&&inbound.bytes[0]==0x42&&inbound.bytes[1]==0x43);
+    CHECK(smart_link_receive(link_token,inbound)==Io::WouldBlock);
+    CHECK(smart_coc_stats().rx_frames==2&&smart_coc_stats().stalls==1&&smart_coc_stats().tx_frames==0);
+    smart_coc_sim_credit(true);
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==sizeof(returned)&&
+          le16(returned)==1&&le16(returned+2)==256&&!memcmp(returned+4,fixture,256));
+    CHECK(smart_link_send(link_token,fixture,1)==Io::Accepted);
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==5&&le16(returned)==2);
+    smart_gatt_stop();CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    CHECK(open_coc(37,64,true,false));CHECK(smart_link_receive(link_token,inbound)==Io::NotReady);smart_gatt_stop();
+    // Host work event is tied to the old native port, not a restored manual
+    // ON host. A fresh setup must always be able to register its work slot.
+    CHECK(bluetooth_manager_set_powered(true));CHECK(open_coc(37,64,true,false));
+    smart_gatt_stop();CHECK(bluetooth_manager_powered()&&ble_host_ready());
+    CHECK(open_coc(37,64,true,false));smart_gatt_stop();CHECK(bluetooth_manager_set_powered(false));
+    CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     CHECK(open_coc(37));ble_host_sim_fail(false,false,true);smart_gatt_stop();
     CHECK(smart_gatt_snapshot().state==SmartGattState::Stopping&&tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();smart_gatt_tick(true);

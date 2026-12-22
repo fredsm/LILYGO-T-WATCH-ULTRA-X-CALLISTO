@@ -166,9 +166,55 @@ will use this same wire contract; it is not yet implemented.
   host stop. Native credit behavior, pool accounting, Android interoperability
   and memory/current/throughput are hardware validation items, not measured.
 
-Next Stage 3D-3F: reusable bidirectional transport interface and independent
-send/receive flow, transport policy/diagnostics and validation with a native
-Android CoC client. Stage 4 still owns the trusted phone session manager.
+## Stage 3D-3F: independent bounded transport and validation checkpoint
+
+- Optional `DuplexRecords` (bit 3) in the existing capabilities record
+  enables independent per-direction IDs on either selected transport.
+  Legacy peers retain exact echo IDs and payloads. Modern peers negotiate
+  the bit explicitly; watch TX IDs start at 1 with no rollover.
+- The UI-only `smart_link_send` / `smart_link_receive` interface checks
+  the active generation, selected phase, local approval, radio policy,
+  secure handle, subscriptions and deadlines. It copies bounded frames;
+  it does not dispatch services, wait for the peer or retry a possibly
+  delivered record. Default setup remains diagnostic echo; non-echo mode
+  requires duplex negotiation and still has the temporary setup lease and
+  local approval requirements. Stage 4 will own the persistent lifecycle.
+- GATT replaces the aliased echo buffer with two 256-byte RX/TX payload
+  slots. Each direction has its own progress state; a pending TX indication
+  cannot release the bounded RX write gate. Legacy GATT echo keeps its
+  stop-and-wait admission behavior.
+- CoC replaces the single echo buffer with separate framed RX and TX slots
+  (260 bytes each), a bounded 240-byte SDU tail, and atomic ownership
+  handoffs. The native pool increases from two to three 320-byte blocks
+  because a stalled TX mbuf can coexist with the old RX mbuf and its
+  replacement. Stored buffers remain tagged, on-demand PSRAM; no additional
+  permanent thread, growing queue or per-record allocation is introduced.
+  One coalesced native work event lets the existing NimBLE task submit UI
+  TX and return RX credits; the host owns this event and deinitializes it
+  after task exit, before native port teardown or manual ON restoration. No native channel pointer or mbuf crosses to UI.
+  Completed-read backpressure is independent of native TX stall/resume;
+  partial RX and TX each have a separate progress deadline.
+- The same fail-closed fallback policy remains: only an unopened CoC may
+  be explicitly reselected to GATT; an admitted CoC failure ends the
+  session. A new generation rejects stale send/receive calls. Teardown
+  revokes authorization before quiescing the host and scrubs/releases
+  both frame slots, tail and native pool afterward.
+- The setup UI exposes **Send test** in duplex mode alongside the echo
+  counters. It sends one fixed non-sensitive byte without any phone RX, so
+  the user can verify independent watch TX over both selected transports.
+- Regression coverage includes independent send before RX, RX during
+  pending TX/credit stall, coalesced records and split headers, RX
+  backpressure, negotiated limits, stale generation, exactly-once
+  unstall accounting, and the Stage 1-3C legacy and teardown paths.
+  Source-only Android native socket probe and detailed acceptance steps
+  are in [Smart Link v1](../phoneapp/SMART-LINK.md). Firmware and simulator
+  CI plus Android hardware verification remain validation gates; the
+  probe is not a built APK. No throughput/current results are claimed.
+
+Next: Stage 4, BLE Smart Link Manager (trusted phone session, reconnect,
+service sessions and shared radio/power coordination). Stage 5 remains the
+root Connectivity Manager. None of those persistent services are enabled
+by this test checkpoint.
 
 ### Checkpoint validation
 

@@ -44,7 +44,8 @@ std::atomic<uint32_t> access_deadline{0};
 SmartGattState state=SmartGattState::Idle;
 SmartGattEnd reason=SmartGattEnd::None;
 uint32_t generation=0,number=0,deadline=0,retry_release_at=0;
-uint16_t handle=no_handle;
+uint16_t handle=no_handle,last_outbound_id=0;
+bool diagnostic_echo=true;
 bool comparison_accepted=false,security_seen=false,releasing=false,context_valid=false;
 
 bool expired(uint32_t now,uint32_t until){return int32_t(now-until)>=0;}
@@ -329,7 +330,7 @@ void ready(uint32_t now){
 }
 }
 
-bool smart_gatt_start(){
+bool smart_gatt_start(bool echo){
     if(smart_gatt_active())return false;
     last_transport={};last_coc={};busy_writes=0;rejected_writes=0;coc_selection_pending=0;
     if(radio_control_driver_busy()||!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended){
@@ -350,6 +351,7 @@ bool smart_gatt_start(){
         events.close();release_transport();state=SmartGattState::Ended;reason=SmartGattEnd::Busy;return false;
     }
     if(++generation==0)++generation;
+    diagnostic_echo=echo;last_outbound_id=0;
     state=SmartGattState::Advertising;reason=SmartGattEnd::None;
     comparison_accepted=security_seen=releasing=false;context_valid=true;number=0;
     authorized=false;overflow=false;live=no_handle;handle=no_handle;
@@ -375,7 +377,7 @@ SmartGattSnapshot smart_gatt_snapshot(){
 }
 bool smart_gatt_capabilities(uint16_t h,uint8_t (&out)[smart_link::capability_bytes]){
     if(!access_allowed(h))return false;
-    smart_link::encode_capabilities(out,smart_link::local_capabilities(smart_coc_available()));return true;
+    smart_link::encode_capabilities(out,smart_link::local_capabilities(smart_coc_available(),true));return true;
 }
 bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
     if(!context_valid||token!=generation||expired(millis(),deadline)||!current(handle)||
@@ -394,6 +396,44 @@ bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
         ready(millis());
     }
     return true;
+}
+namespace {
+bool io_ready(uint32_t token){
+    if(!transport||state!=SmartGattState::Ready||!context_valid||token!=generation||
+       subscriptions!=3||!access_allowed(handle)||transport->timed_out(millis())||smart_coc_timed_out(millis()))return false;
+    const auto phase=transport->stats().phase;
+    return phase==Phase::Active||(phase==Phase::CocActive&&smart_coc_stats().state==smart_link::CocState::Connected);
+}
+bool can_send(){
+    return transport->stats().phase==Phase::Active?transport->can_send():smart_coc_can_send();
+}
+SmartLinkIo queue_frame(uint16_t id,const uint8_t* data,size_t size){
+    if(!id||!data||!size||size>transport->stats().frame_limit)return SmartLinkIo::Invalid;
+    if(!can_send())return SmartLinkIo::WouldBlock;
+    const bool ok=transport->stats().phase==Phase::Active?
+        transport->queue(id,data,size,millis()):smart_coc_queue(id,data,size);
+    if(!ok)return SmartLinkIo::NotReady;
+    last_outbound_id=id;return SmartLinkIo::Accepted;
+}
+SmartLinkIo take_frame(smart_link::Frame& out){
+    const bool gatt=transport->stats().phase==Phase::Active;
+    if(!(gatt?transport->take(out):smart_coc_take(out)))return SmartLinkIo::WouldBlock;
+    if(gatt&&transport->duplex())input_busy=false; // legacy waits for the echo confirmation
+    return SmartLinkIo::Accepted;
+}
+}
+bool smart_link_can_send(uint32_t token){return io_ready(token)&&transport->duplex()&&last_outbound_id!=UINT16_MAX&&can_send();}
+SmartLinkIo smart_link_send(uint32_t token,const uint8_t* data,size_t size){
+    if(!io_ready(token)||!transport->duplex())return SmartLinkIo::NotReady;
+    // IDs never wrap; a new session is needed after 65535 records.
+    if(last_outbound_id==UINT16_MAX)return SmartLinkIo::NotReady;
+    return queue_frame(uint16_t(last_outbound_id+1),data,size);
+}
+SmartLinkIo smart_link_receive(uint32_t token,smart_link::Frame& out){
+    if(!io_ready(token)||!transport->duplex()||diagnostic_echo)return SmartLinkIo::NotReady;
+    const auto result=take_frame(out);
+    if(result==SmartLinkIo::Accepted&&!io_ready(token)){out={};return SmartLinkIo::NotReady;}
+    return result;
 }
 void smart_gatt_tick(bool allow_ui){
     if(!smart_gatt_active())return;
@@ -434,7 +474,17 @@ void smart_gatt_tick(bool allow_ui){
                 coc_deadline=now+smart_link::coc_open_ms;
             }
             published_phase=transport->stats().phase;
-            if(!transport->busy())input_busy=false;
+            // Non-diagnostic sessions must explicitly negotiate the duplex
+            // contract. Legacy clients still get the original visible echo.
+            if(!diagnostic_echo&&published_phase==Phase::AwaitSelection&&!transport->duplex()){
+                end(SmartGattEnd::Protocol);return;
+            }
+            // An unrelated TX confirmation must never release a queued duplex
+            // RX write. Only its own write processing (or take) can do that.
+            if(channel==Channel::Control){if(!transport->busy())input_busy=false;}
+            else if(ev.kind==EventKind::Write){
+                if(!transport->rx_ready()&&(transport->duplex()||!transport->busy()))input_busy=false;
+            }else if(!transport->duplex()&&!transport->busy()&&!transport->rx_ready())input_busy=false;
             continue;
         }
         if(ev.kind==EventKind::Connect&&state==SmartGattState::Advertising){
@@ -456,7 +506,9 @@ void smart_gatt_tick(bool allow_ui){
     if(state==SmartGattState::Ready){
         if(!access_allowed(handle)){end(subscription_lost?SmartGattEnd::SubscriptionLost:SmartGattEnd::Security);return;}
         const auto coc=smart_coc_stats();
-        if(coc.state==smart_link::CocState::Fault||coc.state==smart_link::CocState::Closed){end(SmartGattEnd::CocFailed);return;}
+        if(coc.state==smart_link::CocState::Fault||coc.state==smart_link::CocState::Closed){
+            end(coc.fault==smart_link::CocFault::Timeout?SmartGattEnd::TransportTimeout:SmartGattEnd::CocFailed);return;
+        }
         if(transport->stats().phase==Phase::AwaitCoc){
             if(coc.state==smart_link::CocState::Connected){transport->coc_connected();published_phase=Phase::CocActive;}
             else if(expired(now,coc_deadline)){
@@ -467,6 +519,19 @@ void smart_gatt_tick(bool allow_ui){
             }
         }
         if(smart_coc_timed_out(now)){end(SmartGattEnd::TransportTimeout);return;}
+        // The diagnostic is a UI consumer of the same bounded slots. It
+        // waits for TX capacity before taking RX (no hidden echo queue).
+        if(diagnostic_echo&&(transport->stats().phase==Phase::Active?transport->rx_ready():smart_coc_has_frame())&&io_ready(generation)&&can_send()){
+            smart_link::Frame frame{};
+            if(take_frame(frame)==SmartLinkIo::Accepted){
+                const auto result=transport->duplex()?smart_link_send(generation,frame.bytes,frame.length):
+                    queue_frame(frame.id,frame.bytes,frame.length);
+                if(result!=SmartLinkIo::Accepted){end(SmartGattEnd::Protocol);return;}
+                // Simulator failures and asynchronous host failures are not
+                // reported as successful delivery.
+                if(smart_coc_stats().state==smart_link::CocState::Fault){end(SmartGattEnd::CocFailed);return;}
+            }
+        }
         smart_link::Packet packet{};
         if(!other_indication&&transport->next(packet,now)){
             if(packet.channel==Channel::Control&&packet.bytes[1]==uint8_t(smart_link::Opcode::Status)&&

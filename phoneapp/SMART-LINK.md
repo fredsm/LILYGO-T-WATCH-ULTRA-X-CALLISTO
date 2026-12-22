@@ -1,9 +1,9 @@
-# CALLISTO BLE Smart Link - protocol v1 (Stage 3A-3C)
+# CALLISTO BLE Smart Link - protocol v1 (Stage 3)
 
 Android is the first native companion platform. The phone initiates a BLE
 connection as central/GATT client; the watch advertises as peripheral/server.
 The former Web Bluetooth Threat Radar page is historical and incompatible
-with this protocol. Stage 3A-3C is a firmware setup/test checkpoint, not a phone
+with this protocol. Stage 3 is a firmware setup/test checkpoint, not a phone
 gateway. The future native app must use the protocol below, not the old
 Threat Radar UUIDs.
 
@@ -18,7 +18,7 @@ filter, not the display name or a persistent BLE address.
 | b2c576a6-53a9-42e1-8c57-42d3faa7e43d | Capabilities | Read | After secure local approval |
 | b2c576a6-53a9-42e1-8c57-42d3faa7e43e | Control | Write with response, Indicate | Hello/selection |
 | b2c576a6-53a9-42e1-8c57-42d3faa7e43f | RX (phone to watch) | Write with response | Ordered test frames after selection |
-| b2c576a6-53a9-42e1-8c57-42d3faa7e440 | TX (watch to phone) | Indicate | Echo of complete test frame |
+| b2c576a6-53a9-42e1-8c57-42d3faa7e440 | TX (watch to phone) | Indicate | Echo or independent diagnostic test record |
 
 All application reads/writes/indications require current locally approved,
 encrypted, MITM-authenticated bonding with a 128-bit Secure Connections key.
@@ -38,16 +38,16 @@ native structures or strings. The base record fits the default ATT MTU.
 | 1 | 1 | Minor (0) |
 | 2 | 1 | Record length (12) |
 | 3 | 1 | Reserved (0) |
-| 4 | 2 | Feature flags: bit 0 SecurePairing, bit 1 GattFallback, bit 2 L2capCoc |
+| 4 | 2 | Feature flags: bit 0 SecurePairing, bit 1 GattFallback, bit 2 L2capCoc, bit 3 DuplexRecords |
 | 6 | 2 | Maximum logical application frame in bytes (0 until supported) |
 | 8 | 2 | CoC PSM (0 until supported) |
 | 10 | 2 | Reserved (0) |
 
 Expected byte sequence when the CoC listener and buffers are ready:
-`01 00 0C 00 07 00 00 01 81 00 00 00`. This reports secure pairing, GATT
-fallback, CoC support, a 256-byte logical maximum and LE dynamic PSM 0x0081.
-If CoC registration or allocation fails, the original GATT-only response is
-`01 00 0C 00 03 00 00 01 00 00 00 00`. No CoC feature is advertised in that case.
+`01 00 0C 00 0F 00 00 01 81 00 00 00`. This reports secure pairing, GATT
+fallback, CoC and duplex records, a 256-byte logical maximum and LE dynamic PSM 0x0081.
+If CoC registration or allocation fails, the GATT-only response is
+`01 00 0C 00 0B 00 00 01 00 00 00 00`. No CoC feature is advertised in that case.
 Incompatible major version, malformed length/reserved fields or inconsistent
 known feature flags fail closed. Unknown feature bits do not enable anything.
 Do not infer transport readiness from characteristic discovery alone.
@@ -68,7 +68,7 @@ request ID. No ID reuse or rollover within a session.
 | 3 SelectTransport | Phone → watch | One byte: `01` = GATT, `02` = CoC; only a common transport is valid |
 | 4 Status | Watch → phone (indication) | Four bytes: status `00` = accepted, selected transport byte, selected frame limit LE16 |
 
-GATT-only example with a 256-byte client frame limit:
+Legacy GATT-only example (duplex not requested) with a 256-byte client frame limit:
 
 ```
 Hello:           01 01 01 00 0C 00 01 00 0C 00 03 00 00 01 00 00 00 00
@@ -83,7 +83,7 @@ confirmation is handled by the phone BLE stack, not a custom GATT write.
 
 ## Native CoC transport (3A-3C)
 
-With CoC supported on both sides:
+Legacy echo example, with CoC supported on both sides but duplex not requested:
 
 ```
 Hello:           01 01 01 00 0C 00 01 00 0C 00 07 00 00 01 81 00 00 00
@@ -116,20 +116,23 @@ limit is still up to 256 payload bytes. CoC carries an ordered byte stream:
 | 4 | length | Opaque test bytes |
 
 Example: `01 00 03 00 01 02 03` is a three-byte payload with frame ID 1. The
-watch returns exactly those seven bytes. Read exactly four header bytes, then
+legacy watch echo returns exactly those seven bytes. Read exactly four header bytes, then
 the declared length, even if the socket returns shorter reads. Send at most one
 record and wait for its entire echo before the next one. A record may span
 several SDUs; do not assume a socket write/read or SDU is a message boundary.
-Pipelined/interleaved/replayed records are not supported by this checkpoint.
+Legacy clients wait for their echo. Duplex clients may send and receive
+independently; sequential records may share an SDU, but bytes of distinct
+records must never interleave or be replayed.
 
 One native receive credit is replenished only once the incomplete stream chunk
-has been consumed, or the completed record's echo has been submitted. Native
+has been copied, or the completed record has been taken by the UI and any
+retained SDU tail needs more bytes. It is independent of outgoing TX credits. Native
 TX stalls retain the outstanding SDU; resume only on the native unstall event.
 No retry of an ambiguous SDU. A five-second progress deadline applies to partial
 records and stalled sends. The diagnostics count complete RX records and TX
 records submitted to NimBLE (not an application delivery acknowledgment),
 credit stalls and denied channel requests. Compare echoes byte-for-byte on
-the phone. Full-duplex/service APIs are deferred to the rest of Stage 3/4.
+the phone. Service authorization and dispatch remain Stage 4 work.
 
 CoC Android acceptance: confirm rejection before Status confirmation; then
 open immediately after Status, verify a 1-byte and a 256-byte split echo,
@@ -141,7 +144,7 @@ test a CoC socket. There is not yet a CALLISTO Android companion app.
 
 ## Fallback frames and backpressure (2E)
 
-Stage 2 uses the default 23-byte ATT MTU: 20 bytes maximum value on both RX
+The GATT fallback uses the default 23-byte ATT MTU: 20 bytes maximum value on both RX
 and TX, regardless of whether a larger MTU was negotiated. Each value is a
 six-byte header followed by 1–14 payload bytes:
 
@@ -153,9 +156,9 @@ six-byte header followed by 1–14 payload bytes:
 | 6 | 1–14 | Exactly min(14, total - offset) bytes |
 
 Write one fragment at a time with response. No gaps, overlap, changing frame
-ID/length, replay, zero-length frames, or interleaving. The watch reassembles
-one frame, then echoes its exact bytes and ID on TX. Wait until the complete
-echo arrives before starting another frame. Each outgoing fragment waits for
+ID/length, replay, zero-length frames, or interleaving within one direction. The watch reassembles
+one incoming frame. In legacy echo mode it echoes the exact bytes and ID on
+TX; wait until the complete echo arrives before starting another frame. Each outgoing fragment waits for
 its own ATT indication confirmation; there is never more than one Smart Link
 indication in flight. An example three-byte RX and identical TX indication:
 
@@ -184,9 +187,70 @@ retransmission. The whole approved session remains capped at 120 seconds.
 
 The pairing dialog shows negotiation state, complete RX and confirmed TX
 frame/byte totals, busy writes, rejected writes and terminal reason. Payloads,
-bond keys and numeric comparison values are never logged. A single on-demand
-256-byte reassembly/echo buffer and the eight-event PSRAM queue are released
+bond keys and numeric comparison values are never logged. On-demand RX and TX frames and the eight-event PSRAM queue are released
 once the host is quiescent. There is no extra worker or retained payload.
+
+## Independent duplex records (3D-3F)
+
+Request bit 3 in Hello to activate the independent send/receive contract.
+With both transports, Hello and HelloReply contain flags `0F 00` instead
+of `07 00`; with GATT only, use `0B 00` instead of `03 00`. The wire
+format, UUIDs, request IDs and version stay unchanged. If bit 3 is absent
+from the reply, use the legacy stop-and-wait echo contract.
+
+- In duplex mode, frame IDs are independent in **each direction**. They
+  increase strictly from a nonzero value, never wrap; start a fresh session
+  before exhausting the ID space. Watch-originated IDs begin at 1.
+- Diagnostic echo continues to return the original payload, but with the
+  next watch TX ID rather than the phone RX ID. The watch's **Send test**
+  button queues a one-byte `A5` record without any incoming data. It is
+  available only during an approved, duplex-selected session and disabled
+  while the bounded TX slot is busy. Do not confuse this fixture with a
+  service response; no service messages or application request IDs exist yet.
+- CoC is a stream: one receive SDU may contain the tail of a record and the
+  beginning of another. The firmware holds only one complete RX record plus
+  at most one SDU tail; credits stop until RX is consumed. GATT admits only
+  one queued write and one RX frame; it reports Busy until the next fragment
+  can be accepted. TX progression is independent, including CoC TX stalls.
+- The generation-scoped UI adapter copies at most 256 bytes per submitted
+  frame; `Accepted` means local queue admission, not remote delivery.
+  `WouldBlock` means no slot/data; `NotReady` means the session or duplex
+  contract is unavailable. No automatic transport switch after any CoC
+  channel is admitted. On a terminated session, discard pending fragments
+  and records. A fresh session needs fresh negotiation.
+- The independent RX partial and TX progress deadlines are five seconds.
+  A complete RX record may remain unread with backpressure until consumed
+  or the approved session ends. GATT TX is counted on confirmation; CoC TX
+  is counted when all SDUs have been submitted/resumed by NimBLE, not when
+  a phone service has accepted the record.
+
+### Native Android probe
+
+The source-only [SmartLinkCocProbe.java](android-test/SmartLinkCocProbe.java)
+is a small API 29+ test helper, not an APK or companion app. A native test
+Activity must request the appropriate Bluetooth permissions, discover and
+pair, subscribe to both GATT indications, negotiate duplex CoC and keep the
+GATT connection alive. Immediately after the CoC Status indication, invoke
+`SmartLinkCocProbe.run(device, negotiatedPsm, negotiatedLimit, onConnected)`
+on a background test thread. Its callback should post a prompt to the
+Android UI to tap **Send test** on the watch once.
+
+The probe opens a secure socket, starts a reader independently of its
+writer, sends a negotiated-maximum record with phone ID 17, verifies an
+echo and independent watch fixture with watch IDs 1 and 2 in either payload
+order, then verifies a short echo (phone ID 18, watch ID 3). A 30-second
+watchdog closes the socket to release blocked native operations. The caller
+owns GATT teardown and must treat any error as a failed session, not replay
+ambiguous records. Android SDK compilation and physical execution of this
+helper remain to be done.
+
+Additional acceptance: hold outgoing credits while continuing incoming
+records, validate backpressure on unread RX, read/write with independently
+scheduled threads, split headers, coalesce sequential records, stop during
+partial/stalled transfers, reject repeated IDs in either direction, and
+repeat the **Send test**/echo sequence with duplex GATT fallback. Measure
+actual throughput, latency, heap and current on hardware; CI cannot certify
+them.
 
 ## Android hardware acceptance procedure
 

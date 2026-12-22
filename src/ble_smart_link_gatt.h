@@ -5,7 +5,7 @@
 #include "ble_smart_link_coc.h"
 
 // Temporary, explicit Stage 2 setup/test session, not the Stage 4 trusted
-// phone manager. Only diagnostic echo, no services or automatic reconnect.
+// phone manager. Diagnostic transport only, no services or automatic reconnect.
 enum class SmartGattState:uint8_t { Idle, Advertising, Securing, Compare, Confirming,
     BondApproval, Ready, Stopping, Ended };
 enum class SmartGattEnd:uint8_t { None, Cancelled, Timeout, Disconnected, Rejected,
@@ -23,7 +23,15 @@ struct SmartGattSnapshot {
 };
 // All lifecycle, confirmation and tick calls are UI-owned. allow_ui means
 // the local, unlocked, visible pairing UI is still entitled to proceed.
-bool smart_gatt_start();
+// Default is the visible diagnostic echo. A future UI-owned service session
+// may opt out of echo, but must negotiate DuplexRecords for independent TX.
+bool smart_gatt_start(bool diagnostic_echo=true);
+enum class SmartLinkIo:uint8_t { Accepted, WouldBlock, NotReady, Invalid };
+// Generation-scoped, UI-only, bounded copy semantics; no wait for peer. Accepted
+// means queued locally, NOT delivered to the peer/application.
+bool smart_link_can_send(uint32_t generation);
+SmartLinkIo smart_link_send(uint32_t generation,const uint8_t* data,size_t size);
+SmartLinkIo smart_link_receive(uint32_t generation,smart_link::Frame& out);
 void smart_gatt_stop();
 void smart_gatt_tick(bool allow_ui);
 bool smart_gatt_confirm(uint32_t generation,uint32_t number,bool accept);

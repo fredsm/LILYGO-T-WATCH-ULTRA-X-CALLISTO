@@ -538,7 +538,7 @@ int main(){
      CHECK(click("Confirm"));pump(200);
      smart_gatt_sim_subscribe(22,Channel::Control,true);smart_gatt_sim_subscribe(22,Channel::Data,true);
      uint8_t value[value_bytes]{},capabilities[capability_bytes]{};
-     encode_capabilities(capabilities,local_capabilities(true));
+     encode_capabilities(capabilities,local_capabilities(true,true));
      auto n=encode_control(value,Opcode::Hello,1,capabilities,sizeof(capabilities));
      CHECK(smart_gatt_sim_write(22,Channel::Control,value,n)==SmartGattWrite::Accepted);pump(200);
      smart_gatt_sim_ack(22,Channel::Control);pump(200);
@@ -549,8 +549,14 @@ int main(){
      CHECK(label(lv_screen_active(),"CoC selected"));
      CHECK(smart_coc_sim_connect(22));pump(400);
      CHECK(label(lv_screen_active(),"L2CAP CoC ready")&&!panel_screen_content_safe());
-     const uint8_t record[]={1,0,3,0,1,2,3};CHECK(smart_coc_sim_receive(22,record,sizeof(record)));pump(400);
-     CHECK(label(lv_screen_active(),"RX 3 B / 1 frames")&&label(lv_screen_active(),"TX 3 B / 1 frames"));
+     CHECK(click("Send test"));pump(400);
+     uint8_t test_record[8]{};size_t test_size=0;
+     CHECK(smart_coc_sim_take_tx(test_record,sizeof(test_record),test_size)&&test_size==5&&
+           le16(test_record)==1&&le16(test_record+2)==1&&test_record[4]==0xa5);
+     const uint8_t record[]={9,0,3,0,1,2,3};CHECK(smart_coc_sim_receive(22,record,sizeof(record)));pump(400);
+     CHECK(smart_coc_sim_take_tx(test_record,sizeof(test_record),test_size)&&test_size==7&&le16(test_record)==2&&
+           !memcmp(test_record+2,record+2,5));
+     CHECK(label(lv_screen_active(),"RX 3 B / 1 frames")&&label(lv_screen_active(),"TX 4 B / 2 frames"));
  }
  CHECK(open("ble_pair"));CHECK(!smart_gatt_active()&&bpa_count()==2);
  // Inspect the intended device rather than whichever duplicate button is
