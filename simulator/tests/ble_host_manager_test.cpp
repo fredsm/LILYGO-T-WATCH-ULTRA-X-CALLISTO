@@ -2,6 +2,7 @@
 #include "../../src/ble_nimble_host.h"
 #include "../../src/ble_gatt_inspector.h"
 #include "../../src/ble_smart_link_gatt.h"
+#include "../../src/ble_smart_link_manager.h"
 #include "../../src/ble_link_power.h"
 #include "../../src/mouse_hid.h"
 #include "hardware.hpp"
@@ -552,5 +553,120 @@ int main(){
     CHECK(smart_gatt_snapshot().state==SmartGattState::Stopping&&tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();smart_gatt_tick(true);
     CHECK(!smart_gatt_active()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    // Stage 4A-C: persistent application trust never comes from a mere bond
+    // or a Stage 3 diagnostic. Enrollment needs a separate local confirmation.
+    using Trust=SmartLinkTrust;
+    CHECK(smart_link_manager_trust()==Trust::Empty&&!smart_link_manager_connect());
+    CHECK(approve());CHECK(smart_link_manager_trust()==Trust::Empty);smart_gatt_stop();
+    smart_gatt_sim_bond(42,7);
+    CHECK(smart_link_manager_enroll()&&!smart_coc_available());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_compare(123456);smart_gatt_tick(true);
+    const auto enroll_gen=smart_gatt_snapshot().generation;
+    CHECK(smart_gatt_confirm(enroll_gen,123456,true));
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().state==SmartGattState::TrustApproval);
+    CHECK(!smart_gatt_capabilities(phone,caps)&&smart_link_manager_trust()==Trust::Empty);
+    CHECK(!smart_gatt_confirm(enroll_gen-1,0,true));
+    CHECK(!smart_gatt_confirm(enroll_gen,123456,true));
+    CHECK(smart_gatt_confirm(enroll_gen,0,true));
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustSaved);
+    CHECK(smart_link_manager_trust()==Trust::Trusted&&!smart_link_manager_enroll());
+    CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    // Same bonded identity on a fresh ACL handle, without numeric comparison.
+    CHECK(smart_link_manager_connect());smart_gatt_sim_connect(phone+1);smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().state==SmartGattState::Securing&&!smart_gatt_capabilities(phone+1,caps));
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().state==SmartGattState::Ready&&smart_gatt_capabilities(phone+1,caps));
+    // A duplicate initial encryption event may be queued after fast restored
+    // security. Reverify trust without extending the local test deadline.
+    const auto before_duplicate=smart_gatt_snapshot().remaining_ms;
+    ticks+=1000;smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_capabilities(phone+1,caps)&&smart_gatt_snapshot().remaining_ms==before_duplicate-1000);
+    smart_gatt_sim_disconnect();smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_link_manager_trust()==Trust::Trusted);
+    CHECK(!smart_gatt_confirm(enroll_gen,0,true));
+    // Both modern transports use the trusted session with the same Stage 3
+    // framing; explicitly confirm status and allow CoC only on the live ACL.
+    CHECK(smart_link_manager_connect());smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(negotiate(37,true));
+    CHECK(smart_link_send(smart_gatt_snapshot().generation,fixture,1)==Io::Accepted);
+    smart_gatt_tick(true);CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==1);
+    // Security changes after transport negotiation fail closed.
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::Security);
+    CHECK(smart_link_manager_connect());smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(select_coc(37,true));smart_gatt_sim_ack(phone,Channel::Control);
+    CHECK(smart_coc_sim_connect(phone));smart_gatt_tick(true);
+    make_record(9,1);CHECK(smart_coc_sim_receive(phone,record,5));smart_gatt_tick(true);
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==5&&le16(returned)==1&&returned[4]==fixture[0]);
+    smart_gatt_tick(false);CHECK(!smart_gatt_active()&&smart_link_manager_trust()==Trust::Trusted);
+
+    // A different identity, replaced key, unknown bond or security downgrade
+    // cannot restore application trust; the original enrollment remains.
+    smart_gatt_sim_bond(43,7);CHECK(smart_link_manager_connect());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustMismatch);
+    smart_gatt_sim_bond(42,8);CHECK(smart_link_manager_connect());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustMismatch);
+    smart_gatt_sim_bond(42,7,false);CHECK(smart_link_manager_connect());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustMismatch);
+    smart_gatt_sim_bond(42,7);CHECK(smart_link_manager_connect());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_bond(42,8);smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustMismatch);
+    smart_gatt_sim_bond(42,7);CHECK(smart_link_manager_connect());
+    smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,false);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::Security);
+    CHECK(smart_link_manager_connect());smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_compare(111111);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::TrustMismatch);
+    CHECK(smart_link_manager_trust()==Trust::Trusted);
+    // Revocation during a valid session revokes capability access first,
+    // even if native teardown and the flash write fail.
+    CHECK(smart_link_manager_connect());smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_capabilities(phone,caps));
+    ble_host_sim_fail(false,false,true);smart_link_manager_sim_fail_storage(false,true);
+    CHECK(!smart_link_manager_forget()&&!smart_gatt_capabilities(phone,caps));
+    CHECK(smart_link_manager_trust()==Trust::Unavailable&&!smart_link_manager_connect());
+    ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+    smart_link_manager_sim_fail_storage(false,false);
+    CHECK(smart_link_manager_forget()&&smart_link_manager_trust()==Trust::Empty&&!smart_link_manager_connect());
+
+    // Existing SC bond enrollment is also explicitly approved. Decline,
+    // stale/cancelled transactions, storage errors and malformed records do
+    // not silently create or replace a trust grant.
+    auto enrollment_prompt=[&](){
+        if(!smart_link_manager_enroll())return false;
+        smart_gatt_sim_connect(phone);smart_gatt_tick(true);
+        smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+        return smart_gatt_snapshot().state==SmartGattState::TrustApproval;
+    };
+    CHECK(enrollment_prompt()&&smart_gatt_confirm(smart_gatt_snapshot().generation,0,false));
+    CHECK(smart_link_manager_trust()==Trust::Empty);
+    CHECK(enrollment_prompt());smart_gatt_tick(false);CHECK(smart_link_manager_trust()==Trust::Empty);
+    CHECK(enrollment_prompt());smart_link_manager_sim_fail_storage(false,true);
+    CHECK(!smart_gatt_confirm(smart_gatt_snapshot().generation,0,true));
+    CHECK(smart_gatt_snapshot().end==SmartGattEnd::TrustStorage&&smart_link_manager_trust()==Trust::Unavailable);
+    smart_link_manager_sim_fail_storage(false,false);CHECK(smart_link_manager_forget());
+    smart_link_manager_sim_fail_storage(true,false);
+    CHECK(smart_link_manager_trust()==Trust::Unavailable&&!smart_link_manager_enroll()&&!smart_link_manager_connect());
+    smart_link_manager_sim_fail_storage(false,false);
+    smart_link_manager_sim_corrupt();
+    CHECK(smart_link_manager_trust()==Trust::Unavailable&&!smart_link_manager_enroll()&&!smart_link_manager_connect());
+    CHECK(smart_link_manager_forget()&&smart_link_manager_trust()==Trust::Empty);
+    CHECK(enrollment_prompt());CHECK(smart_gatt_confirm(smart_gatt_snapshot().generation,0,true));
+    CHECK(smart_link_manager_trust()==Trust::Trusted);
+    radio_set_mode_policy(K::Bluetooth,M::Off);CHECK(!smart_link_manager_connect());
+    radio_set_mode_policy(K::Bluetooth,M::Auto);
+    CHECK(ble_scan_add(first));CHECK(!smart_link_manager_connect()&&ble_scan_active());ble_scan_remove(first);
+    CHECK(smart_link_manager_forget()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     return 0;
 }

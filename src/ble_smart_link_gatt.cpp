@@ -1,4 +1,5 @@
 #include "ble_smart_link_gatt.h"
+#include "ble_smart_link_manager.h"
 #include "bluetooth_manager.h"
 #include "radio_manager.h"
 #include "radio_control.h"
@@ -10,6 +11,7 @@
 #include <new>
 #ifndef TWATCH_SIMULATOR
 #include <nimconfig.h>
+#include <mbedtls/sha256.h>
 extern "C" {
 #include "nimble/nimble/host/include/host/ble_hs.h"
 #include "nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h"
@@ -46,6 +48,7 @@ SmartGattEnd reason=SmartGattEnd::None;
 uint32_t generation=0,number=0,deadline=0,retry_release_at=0;
 uint16_t handle=no_handle,last_outbound_id=0;
 bool diagnostic_echo=true;
+std::atomic<SmartGattPurpose> purpose{SmartGattPurpose::Diagnostic};
 bool comparison_accepted=false,security_seen=false,releasing=false,context_valid=false;
 
 bool expired(uint32_t now,uint32_t until){return int32_t(now-until)>=0;}
@@ -66,6 +69,7 @@ void disconnected(uint16_t h){
 }
 bool current(uint16_t h){return h!=no_handle&&h==live.load();}
 bool secure(uint16_t h,bool require_sc);
+bool bond_fingerprint(uint16_t h,bool require_live,SmartLinkBond& out);
 bool access_allowed(uint16_t h){
     return authorized&&!overflow&&!subscription_lost&&current(h)&&!expired(millis(),access_deadline)&&
         ble_exclusive_owner()==owner&&radio_mode_allows(RadioKind::Bluetooth)&&ble_host_ready()&&
@@ -156,6 +160,33 @@ bool secure(uint16_t h,bool require_sc){
     for(size_t i=0;i<sizeof(value);++i)bytes[i]=0;
     return ok;
 }
+// Read the same SC LTK that NimBLE uses for this peripheral's authenticated
+// bond. Bind the digest to its stable resolved identity, never the OTA RPA
+// or the transient ACL handle. Raw key material stays in this stack frame.
+bool bond_fingerprint(uint16_t h,bool require_live,SmartLinkBond& out){
+    out={};struct ble_gap_conn_desc d{};
+    if(!current(h)||ble_gap_conn_find(h,&d)||
+       (require_live&&(!d.sec_state.encrypted||!d.sec_state.authenticated||
+                       !d.sec_state.bonded||d.sec_state.key_size!=16)))return false;
+    struct ble_store_key_sec key{};key.peer_addr=d.peer_id_addr;key.peer_addr.type&=1;
+    struct ble_store_value_sec value{};
+    bool ok=ble_store_read_our_sec(&key,&value)==0&&value.sc&&value.authenticated&&
+        value.key_size==16&&value.ltk_present;
+    constexpr char domain[]="CALLISTO Smart Link Trust v1";
+    uint8_t material[sizeof(domain)+7+16]{};
+    if(ok){
+        memcpy(material,domain,sizeof(domain));
+        material[sizeof(domain)]=key.peer_addr.type;
+        memcpy(material+sizeof(domain)+1,key.peer_addr.val,6);
+        memcpy(material+sizeof(domain)+7,value.ltk,16);
+        ok=mbedtls_sha256_ret(material,sizeof(material),out.digest,0)==0;
+    }
+    volatile uint8_t* bytes=reinterpret_cast<volatile uint8_t*>(&value);
+    for(size_t i=0;i<sizeof(value);++i)bytes[i]=0;
+    bytes=material;for(size_t i=0;i<sizeof(material);++i)bytes[i]=0;
+    if(!ok)out={};
+    return ok&&current(h);
+}
 int smart_access(uint16_t h,uint16_t,struct ble_gatt_access_ctxt* ctxt,void*){
     if(ctxt->op==BLE_GATT_ACCESS_OP_READ_CHR&&
        !ble_uuid_cmp(ctxt->chr->uuid,&capabilities_uuid.u)){
@@ -196,6 +227,9 @@ int gap_event(struct ble_gap_event* ev,void*){
         case BLE_GAP_EVENT_DISCONNECT:disconnected(ev->disconnect.conn.conn_handle);break;
         case BLE_GAP_EVENT_PASSKEY_ACTION:
             if(!current(ev->passkey.conn_handle))break;
+            if(purpose==SmartGattPurpose::TrustedTest){
+                authorized=false;post(EventKind::Unsupported,ev->passkey.conn_handle);break;
+            }
             if(ev->passkey.params.action==BLE_SM_IOACT_NUMCMP&&ev->passkey.params.numcmp<=999999)
                 post(EventKind::Compare,ev->passkey.conn_handle,ev->passkey.params.numcmp);
             else post(EventKind::Unsupported,ev->passkey.conn_handle);
@@ -277,6 +311,7 @@ bool compare_reply(uint16_t h,bool accept){
 #else
 std::atomic<bool> sim_secure{false},sim_sc{false};
 bool sim_start_fail=false;
+uint32_t sim_bond_identity=1,sim_key_revision=1;bool sim_bond_known=true;
 bool sim_indication_fail=false,sim_indication_pending=false;
 smart_link::Packet sim_indication{};
 bool setup_gatt(){sim_secure=false;sim_sc=false;return !sim_start_fail;}
@@ -287,6 +322,15 @@ bool advertise(){
 bool initiate(uint16_t h){return current(h);}
 bool compare_reply(uint16_t h,bool){return current(h);}
 bool secure(uint16_t h,bool require_sc){return current(h)&&sim_secure&&(!require_sc||sim_sc);}
+bool bond_fingerprint(uint16_t h,bool require_live,SmartLinkBond& out){
+    out={};if(!current(h)||!sim_bond_known||(require_live&&!secure(h,true)))return false;
+    // Deterministic identity/key fixture, not a cryptographic implementation.
+    for(unsigned i=0;i<4;++i){
+        out.digest[i]=uint8_t(sim_bond_identity>>(8*i));
+        out.digest[4+i]=uint8_t(sim_key_revision>>(8*i));
+    }
+    out.digest[8]=0xa5;return true;
+}
 bool send_indication(uint16_t h,const smart_link::Packet& packet){
     if(!access_allowed(h)||subscriptions!=3||sim_indication_fail||sim_indication_pending)return false;
     sim_indication=packet;sim_indication_pending=true;return true;
@@ -324,13 +368,30 @@ void end(SmartGattEnd why){
         if(ble_exclusive_release(owner))finish();
     }
 }
+bool trusted_bond(uint16_t h,bool require_live){
+    SmartLinkBond bond{};
+    return bond_fingerprint(h,require_live,bond)&&smart_link_trust_matches(bond)&&current(h);
+}
 void ready(uint32_t now){
     number=0;state=SmartGattState::Ready;deadline=now+session_ms;
     access_deadline=deadline;authorized=true;
 }
+void approved_security(uint32_t now,bool locally_compared){
+    security_seen=true;
+    if(purpose==SmartGattPurpose::Enroll){
+        // Enrollment is not a service session. Even after numeric comparison
+        // require a separate explicit persistent-trust action.
+        number=0;state=SmartGattState::TrustApproval;
+    }else if(purpose==SmartGattPurpose::TrustedTest){
+        if(!trusted_bond(handle,true)){end(SmartGattEnd::TrustMismatch);return;}
+        ready(now);
+    }else if(locally_compared)ready(now);
+    else state=SmartGattState::BondApproval;
+}
 }
 
-bool smart_gatt_start(bool echo){
+namespace {
+bool start(SmartGattPurpose requested){
     if(smart_gatt_active())return false;
     last_transport={};last_coc={};busy_writes=0;rejected_writes=0;coc_selection_pending=0;
     if(radio_control_driver_busy()||!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended){
@@ -341,17 +402,21 @@ bool smart_gatt_start(bool echo){
         radio_note_failure(RadioFailure::LowMemory,"Smart Link event queue");
         reason=SmartGattEnd::Driver;state=SmartGattState::Ended;return false;
     }
-    void* storage=tw_memory::allocate(MemoryOwner::Bluetooth,sizeof(smart_link::GattTransport));
-    if(!storage){
-        events.close();radio_note_failure(RadioFailure::LowMemory,"Smart Link frame buffer");
-        reason=SmartGattEnd::Driver;state=SmartGattState::Ended;return false;
+    // Enrollment only needs discovery/security events. No application data
+    // or CoC buffers are allocated for this one-shot approval transaction.
+    if(requested!=SmartGattPurpose::Enroll){
+        void* storage=tw_memory::allocate(MemoryOwner::Bluetooth,sizeof(smart_link::GattTransport));
+        if(!storage){
+            events.close();radio_note_failure(RadioFailure::LowMemory,"Smart Link frame buffer");
+            reason=SmartGattEnd::Driver;state=SmartGattState::Ended;return false;
+        }
+        transport=new(storage) smart_link::GattTransport{};
     }
-    transport=new(storage) smart_link::GattTransport{};
     if(!ble_exclusive_acquire(owner)){
         events.close();release_transport();state=SmartGattState::Ended;reason=SmartGattEnd::Busy;return false;
     }
     if(++generation==0)++generation;
-    diagnostic_echo=echo;last_outbound_id=0;
+    purpose=requested;diagnostic_echo=requested!=SmartGattPurpose::RawTest;last_outbound_id=0;
     state=SmartGattState::Advertising;reason=SmartGattEnd::None;
     comparison_accepted=security_seen=releasing=false;context_valid=true;number=0;
     authorized=false;overflow=false;live=no_handle;handle=no_handle;
@@ -360,10 +425,18 @@ bool smart_gatt_start(bool echo){
     if(!setup_gatt()){end(SmartGattEnd::Driver);return false;}
     // Optional CoC registration failure must not break the established GATT
     // fallback. Advertise the capability only if all CoC resources exist.
-    transport->configure(smart_coc_register(coc_access_allowed));
+    if(transport)transport->configure(smart_coc_register(coc_access_allowed));
     deadline=millis()+discover_ms;accepting=true;
     if(!advertise()){end(SmartGattEnd::Driver);return false;}
     boot_risk_set(BootRisk::None);return true;
+}
+}
+bool smart_gatt_start(bool echo){return start(echo?SmartGattPurpose::Diagnostic:SmartGattPurpose::RawTest);}
+bool smart_gatt_start_managed(SmartGattPurpose requested){
+    if(requested!=SmartGattPurpose::Enroll&&requested!=SmartGattPurpose::TrustedTest)return false;
+    const auto trust=smart_link_manager_trust();
+    if(requested==SmartGattPurpose::Enroll?trust!=SmartLinkTrust::Empty:trust!=SmartLinkTrust::Trusted)return false;
+    return start(requested);
 }
 void smart_gatt_stop(){end(SmartGattEnd::Cancelled);}
 bool smart_gatt_active(){return state!=SmartGattState::Idle&&state!=SmartGattState::Ended;}
@@ -373,7 +446,7 @@ SmartGattSnapshot smart_gatt_snapshot(){
     return {state,reason,generation,state==SmartGattState::Compare?number:0,
         smart_gatt_active()&&!expired(now,deadline)?deadline-now:0,
         {transport?transport->stats():last_transport,busy_writes.load(),rejected_writes.load(),
-         transport?smart_coc_stats():last_coc}};
+         transport?smart_coc_stats():last_coc},purpose.load()};
 }
 bool smart_gatt_capabilities(uint16_t h,uint8_t (&out)[smart_link::capability_bytes]){
     if(!access_allowed(h))return false;
@@ -383,7 +456,7 @@ bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
     if(!context_valid||token!=generation||expired(millis(),deadline)||!current(handle)||
        overflow||ble_exclusive_owner()!=owner||!ble_host_ready()||radio_manager_stats().suspended||
        !radio_mode_allows(RadioKind::Bluetooth)||radio_control_driver_busy())return false;
-    if(state!=SmartGattState::Compare&&state!=SmartGattState::BondApproval)return false;
+    if(state!=SmartGattState::Compare&&state!=SmartGattState::BondApproval&&state!=SmartGattState::TrustApproval)return false;
     if(code!=(state==SmartGattState::Compare?number:0))return false;
     RadioTransition lock;if(!lock)return false;
     if(state==SmartGattState::Compare){
@@ -393,6 +466,14 @@ bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
     }else{
         if(!accept){end(SmartGattEnd::Rejected);return true;}
         if(!secure(handle,true)){end(SmartGattEnd::Security);return false;}
+        if(state==SmartGattState::TrustApproval){
+            SmartLinkBond bond{};
+            if(purpose!=SmartGattPurpose::Enroll||!bond_fingerprint(handle,true,bond)){
+                end(SmartGattEnd::Security);return false;
+            }
+            if(!smart_link_trust_save_verified(bond)){end(SmartGattEnd::TrustStorage);return false;}
+            end(SmartGattEnd::TrustSaved);return true;
+        }
         ready(millis());
     }
     return true;
@@ -476,7 +557,7 @@ void smart_gatt_tick(bool allow_ui){
             published_phase=transport->stats().phase;
             // Non-diagnostic sessions must explicitly negotiate the duplex
             // contract. Legacy clients still get the original visible echo.
-            if(!diagnostic_echo&&published_phase==Phase::AwaitSelection&&!transport->duplex()){
+            if((!diagnostic_echo||purpose==SmartGattPurpose::TrustedTest)&&published_phase==Phase::AwaitSelection&&!transport->duplex()){
                 end(SmartGattEnd::Protocol);return;
             }
             // An unrelated TX confirmation must never release a queued duplex
@@ -489,18 +570,30 @@ void smart_gatt_tick(bool allow_ui){
         }
         if(ev.kind==EventKind::Connect&&state==SmartGattState::Advertising){
             handle=ev.handle;state=SmartGattState::Securing;deadline=now+security_ms;
-            // A secure restored bond may already be live. New sessions still
-            // need explicit approval, never just possession of a stored key.
-            if(secure(handle,true)){state=SmartGattState::BondApproval;security_seen=true;}
+            // Diagnostic/enrollment sessions require local approval. A
+            // trusted reconnect must already have the enrolled bond. Never
+            // initiate fresh pairing with an unrelated/replaced peer.
+            if(purpose==SmartGattPurpose::TrustedTest&&!trusted_bond(handle,false)){
+                end(SmartGattEnd::TrustMismatch);return;
+            }
+            if(secure(handle,true))approved_security(now,false);
             else if(!initiate(handle)){end(SmartGattEnd::Security);return;}
         }else if(ev.kind==EventKind::Compare&&state==SmartGattState::Securing&&ev.value<=999999){
+            if(purpose==SmartGattPurpose::TrustedTest){end(SmartGattEnd::TrustMismatch);return;}
             number=ev.value;state=SmartGattState::Compare;
         }else if(ev.kind==EventKind::Encryption){
             if(ev.value||!secure(handle,true)){end(SmartGattEnd::Security);return;}
-            if(state==SmartGattState::Confirming&&comparison_accepted){security_seen=true;ready(now);}
-            else if(state==SmartGattState::Securing){security_seen=true;state=SmartGattState::BondApproval;}
-            else if(state==SmartGattState::BondApproval&&security_seen){} // duplicate successful encryption event
-            else{end(SmartGattEnd::Security);return;}
+            if(state==SmartGattState::Confirming&&comparison_accepted)approved_security(now,true);
+            else if(state==SmartGattState::Securing)approved_security(now,false);
+            else if((state==SmartGattState::BondApproval||state==SmartGattState::TrustApproval)&&security_seen){} // duplicate successful encryption event
+            else if(state==SmartGattState::Ready&&purpose==SmartGattPurpose::TrustedTest&&security_seen&&!transport_started){
+                // The restored link can already be encrypted when Connect
+                // is drained, with its initial ENC_CHANGE still queued. Only
+                // allow this pre-negotiation duplicate after rechecking trust;
+                // never extend the deadline or reauthorize a live transfer.
+                if(!trusted_bond(handle,true)){end(SmartGattEnd::TrustMismatch);return;}
+                authorized=true;
+            }else{end(SmartGattEnd::Security);return;}
         }else{end(SmartGattEnd::Security);return;}
     }
     if(state==SmartGattState::Ready){
@@ -542,6 +635,7 @@ void smart_gatt_tick(bool allow_ui){
 }
 
 #ifdef TWATCH_SIMULATOR
+void smart_gatt_sim_bond(uint32_t identity,uint32_t revision,bool known){sim_bond_identity=identity;sim_key_revision=revision;sim_bond_known=known;}
 void smart_gatt_sim_connect(uint16_t h){
     new_connection(h);if(current(h)){ble_host_advertising_stop();ble_host_sim_set_connections(1);}
 }

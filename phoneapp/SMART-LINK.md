@@ -1,10 +1,10 @@
-# CALLISTO BLE Smart Link - protocol v1 (Stage 3)
+# CALLISTO BLE Smart Link - protocol v1 (Stage 4A-4C)
 
 Android is the first native companion platform. The phone initiates a BLE
 connection as central/GATT client; the watch advertises as peripheral/server.
 The former Web Bluetooth Threat Radar page is historical and incompatible
-with this protocol. Stage 3 is a firmware setup/test checkpoint, not a phone
-gateway. The future native app must use the protocol below, not the old
+with this protocol. Stage 4A-4C adds phone trust and foreground reconnect to the setup/test
+checkpoint, not a phone gateway. The future native app must use the protocol below, not the old
 Threat Radar UUIDs.
 
 ## Advertising and GATT
@@ -298,3 +298,43 @@ The eventual native Android app should use GATT for discovery/negotiation
 and a secure LE CoC socket for primary transport (Android API 29+).
 Persistent reconnect, selected gateway, background operation, network
 requests, and phone location are outside this firmware checkpoint.
+
+
+## Trusted phone enrollment and foreground reconnect (4A-4C)
+
+The firmware now has two local actions in Bluetooth. **Pair phone** is the
+unchanged Stage 3 diagnostic; it does not persist application trust.
+**Smart Link** manages exactly one trusted phone.
+
+1. Open Smart Link > Enroll phone. Connect to the service from the intended
+   Android device. For a new bond, complete the matching numeric comparison.
+   For an existing authenticated SC bond, verify the device is the phone you
+   intend to enroll.
+2. After link security, tap **Trust phone** on the watch. Enrollment itself
+   never permits data writes, capabilities reads or CoC admission; wait for
+   the watch to report Enrollment saved and disconnect. The Android test
+   client should treat that disconnect as expected. It must not attempt Hello
+   or open CoC during enrollment.
+3. Reopen Smart Link > Connect, reconnect using the same bonded Android
+   device. The watch checks the stable resolved identity and stored SC key,
+   then checks the live encrypted/authenticated connection. The matching
+   bond automatically reaches Trusted test session ready, without another
+   local numeric comparison. The app must still enable both indication
+   subscriptions, read Capabilities, and negotiate **DuplexRecords** and its
+   chosen transport on each session. The existing 120-second diagnostic and
+   Stage 3 CoC probe apply.
+4. Close/stop the session. Reopen Connect and test after a watch reboot and
+   phone address rotation. An unrelated phone, changed/missing bond, SC
+   downgrade or new pairing attempt must not be able to read Capabilities
+   or negotiate a trusted link. The watch should release the test lease
+   after an unsuccessful connection. Do not retry an ambiguous record.
+5. Smart Link > Forget phone > Forget removes the application trust grant;
+   it does **not** delete the OS BLE bond or HID keys. Reconnect is refused
+   until explicit enrollment again. If the watch reports Forget failed,
+   treat the previous persistent grant as potentially still stored and retry
+   the operation. No background reconnect is enabled in this checkpoint.
+
+On-device verification is required for identity resolution with Android
+private addresses, restored SC LTK lookup, NVS persistence and failure
+recovery. No native companion APK, background service, network gateway,
+phone location service or automatic reconnection is enabled yet.

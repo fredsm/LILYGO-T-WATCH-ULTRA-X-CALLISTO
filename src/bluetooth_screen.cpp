@@ -4,6 +4,7 @@
 #include "bluetooth_screen.h"
 #include "bluetooth_manager.h"
 #include "ble_smart_link_gatt.h"
+#include "ble_smart_link_manager.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
 #include "webpanel.h"
@@ -27,6 +28,9 @@ static lv_obj_t *val_scan_type;
 static lv_obj_t *val_connections;
 static lv_obj_t *pairing_cover,*pairing_message,*pairing_number,*pairing_details,*pairing_time,*pairing_accept,*pairing_cancel;
 static lv_timer_t* pairing_timer=nullptr;
+static lv_obj_t* pairing_forget=nullptr;
+static bool manager_menu=false,forget_confirm=false;
+static SmartLinkTrust menu_trust=SmartLinkTrust::Empty;
 static uint32_t shown_generation=0,shown_number=0;
 static SmartGattState shown_state=SmartGattState::Idle;
 static SmartGattEnd shown_end=SmartGattEnd::None;
@@ -42,7 +46,7 @@ bool bluetooth_screen_pairing_allowed(){
         !power_screen_locked()&&!power_shutting_down()&&!webpanel_is_running();
 }
 static void pairing_close(){
-    smart_gatt_stop();shown_generation=shown_number=0;
+    smart_gatt_stop();manager_menu=forget_confirm=false;shown_generation=shown_number=0;
     shown_state=SmartGattState::Idle;shown_end=SmartGattEnd::None;shown_seconds=UINT32_MAX;shown_diag={};shown_details=false;
     if(pairing_timer){lv_timer_delete(pairing_timer);pairing_timer=nullptr;}
     if(pairing_cover){
@@ -51,7 +55,7 @@ static void pairing_close(){
         // immediately. No pairing UI allocations persist between sessions.
         if(pairing_number)lv_label_set_text(pairing_number,"");
         lv_obj_add_flag(old,LV_OBJ_FLAG_HIDDEN);
-        pairing_cover=pairing_message=pairing_number=pairing_details=pairing_time=pairing_accept=pairing_cancel=nullptr;
+        pairing_cover=pairing_message=pairing_number=pairing_details=pairing_time=pairing_accept=pairing_cancel=pairing_forget=nullptr;
         lv_obj_delete_async(old);
     }
 }
@@ -69,12 +73,42 @@ static const char* pairing_end_message(SmartGattEnd end){
         case SmartGattEnd::IndicationFailed:return "GATT indication failed";
         case SmartGattEnd::SubscriptionLost:return "GATT subscription lost";
         case SmartGattEnd::CocFailed:return "CoC channel closed or failed";
+        case SmartGattEnd::TrustSaved:return "Phone trusted\nEnrollment saved";
+        case SmartGattEnd::TrustMismatch:return "Trusted bond not matched";
+        case SmartGattEnd::TrustStorage:return "Trust storage failed";
         default:return "Setup stopped";
+    }
+}
+static void manager_refresh(const char* notice=nullptr){
+    menu_trust=smart_link_manager_trust();manager_menu=true;
+    lv_label_set_text(pairing_number,"");lv_label_set_text(pairing_time,"");
+    lv_obj_clear_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_state(pairing_accept,LV_STATE_DISABLED);
+    if(forget_confirm){
+        lv_label_set_text(pairing_message,"Forget trusted phone?");
+        lv_label_set_text(pairing_details,"Bluetooth bond remains.\nSmart Link trust will be removed.");
+        lv_label_set_text(lv_obj_get_child(pairing_accept,0),"Forget");
+        lv_label_set_text(lv_obj_get_child(pairing_cancel,0),"Back");
+        if(pairing_forget)lv_obj_add_flag(pairing_forget,LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_label_set_text(pairing_message,menu_trust==SmartLinkTrust::Trusted?"Trusted phone enrolled":
+        menu_trust==SmartLinkTrust::Empty?"No trusted phone":"Trust storage unavailable");
+    lv_label_set_text(pairing_details,notice?notice:
+        menu_trust==SmartLinkTrust::Trusted?"Connect for a local link test":
+        menu_trust==SmartLinkTrust::Empty?"Enroll one Android phone":"Retry Forget to clear trust");
+    lv_label_set_text(lv_obj_get_child(pairing_accept,0),menu_trust==SmartLinkTrust::Trusted?"Connect":"Enroll phone");
+    lv_label_set_text(lv_obj_get_child(pairing_cancel,0),"Close");
+    if(menu_trust==SmartLinkTrust::Unavailable)lv_obj_add_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
+    if(pairing_forget){
+        if(menu_trust==SmartLinkTrust::Empty)lv_obj_add_flag(pairing_forget,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(pairing_forget,LV_OBJ_FLAG_HIDDEN);
     }
 }
 static void pairing_refresh(lv_timer_t*){
     if(!bluetooth_screen_pairing_visible())return;
     if(!bluetooth_screen_pairing_allowed()){pairing_close();return;}
+    if(manager_menu)return;
     const auto s=smart_gatt_snapshot();
     const bool duplex=(s.diagnostics.transport.features&smart_link::DuplexRecords)!=0;
     const bool test=s.state==SmartGattState::Ready&&duplex&&(s.diagnostics.transport.phase==smart_link::Phase::Active||s.diagnostics.transport.phase==smart_link::Phase::CocActive);
@@ -85,9 +119,10 @@ static void pairing_refresh(lv_timer_t*){
         case SmartGattState::Compare:message="Confirm only if the phone\nshows the same number";break;
         case SmartGattState::Confirming:message="Confirm on your phone";break;
         case SmartGattState::BondApproval:message="Secure existing bond\nAllow this test session?";break;
+        case SmartGattState::TrustApproval:message="Secure bond verified\nTrust this phone?";break;
         case SmartGattState::Ready:
             switch(s.diagnostics.transport.phase){
-                case smart_link::Phase::AwaitHello:message="Secure test session ready\nWaiting for Hello";break;
+                case smart_link::Phase::AwaitHello:message=s.purpose==SmartGattPurpose::TrustedTest?"Trusted test session ready\nWaiting for Hello":"Secure test session ready\nWaiting for Hello";break;
                 case smart_link::Phase::AwaitSelection:message="Capabilities negotiated\nSelect transport";break;
                 case smart_link::Phase::Active:message=duplex?"GATT fallback ready\nDuplex test":"GATT fallback ready\nEcho test only";break;
                 case smart_link::Phase::AwaitCoc:message="CoC selected\nWaiting for phone socket";break;
@@ -104,8 +139,8 @@ static void pairing_refresh(lv_timer_t*){
         if(s.state==SmartGattState::Compare)lv_label_set_text_fmt(pairing_number,"%06lu",(unsigned long)s.number);
         else lv_label_set_text(pairing_number,"");
         shown_generation=s.generation;shown_number=s.number;shown_state=s.state;shown_end=s.end;
-        const bool confirm=s.state==SmartGattState::Compare||s.state==SmartGattState::BondApproval;
-        lv_label_set_text(lv_obj_get_child(pairing_accept,0),test?"Send test":"Confirm");
+        const bool confirm=s.state==SmartGattState::Compare||s.state==SmartGattState::BondApproval||s.state==SmartGattState::TrustApproval;
+        lv_label_set_text(lv_obj_get_child(pairing_accept,0),test?"Send test":s.state==SmartGattState::TrustApproval?"Trust phone":"Confirm");
         if(confirm||test)lv_obj_clear_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(lv_obj_get_child(pairing_cancel,0),
@@ -143,14 +178,19 @@ static lv_obj_t* pairing_button(lv_obj_t* parent,const char* text,int w,int x,in
     lv_label_set_text(label,text);lv_obj_center(label);
     lv_obj_add_event_cb(button,cb,LV_EVENT_CLICKED,nullptr);return button;
 }
-static bool create_pairing_dialog();
+static bool create_pairing_dialog(bool manager=false);
 static void pairing_start(lv_event_t*){
     if(pin_lock_active()||power_screen_off()||power_screen_locked()||power_shutting_down()||webpanel_is_running())return;
     if(pairing_cover||!create_pairing_dialog())return;
     lv_label_set_text(pairing_message,"Starting Bluetooth setup...");
     smart_gatt_start();pairing_refresh(nullptr);
 }
-static bool create_pairing_dialog(){
+static void manager_start(lv_event_t*){
+    if(pin_lock_active()||power_screen_off()||power_screen_locked()||power_shutting_down()||webpanel_is_running())return;
+    if(pairing_cover||!create_pairing_dialog(true))return;
+    manager_refresh();
+}
+static bool create_pairing_dialog(bool manager){
     pairing_cover=lv_obj_create(bt_screen_root);
     if(!pairing_cover)return false;
     lv_obj_set_size(pairing_cover,lv_pct(100),lv_pct(100));lv_obj_center(pairing_cover);
@@ -178,7 +218,22 @@ static bool create_pairing_dialog(){
     lv_obj_align(pairing_time,LV_ALIGN_CENTER,0,48);
     pairing_accept=pairing_button(pairing_cover,"Confirm",140,-77,111,[](lv_event_t*){
         if(bluetooth_screen_pairing_allowed()){
-            if(shown_state==SmartGattState::Ready){
+            if(manager_menu){
+                if(forget_confirm){
+                    forget_confirm=false;
+                    const bool ok=smart_link_manager_forget();
+                    manager_refresh(ok?"Smart Link trust removed":"Forget failed. Retry.");
+                    return;
+                }
+                const bool ok=menu_trust==SmartLinkTrust::Trusted?smart_link_manager_connect():
+                    menu_trust==SmartLinkTrust::Empty&&smart_link_manager_enroll();
+                if(!ok){manager_refresh("Unable to start. Try again.");return;}
+                manager_menu=false;
+                if(pairing_forget)lv_obj_add_flag(pairing_forget,LV_OBJ_FLAG_HIDDEN);
+                shown_state=SmartGattState::Idle;shown_generation=0;shown_end=SmartGattEnd::None;
+                shown_seconds=UINT32_MAX;shown_diag={};shown_details=false;
+                lv_label_set_text(pairing_details,"");
+            }else if(shown_state==SmartGattState::Ready){
                 const uint8_t fixture[]={0xa5};
                 smart_link_send(shown_generation,fixture,sizeof(fixture));
             }else smart_gatt_confirm(shown_generation,shown_number,true);
@@ -186,17 +241,24 @@ static bool create_pairing_dialog(){
         pairing_refresh(nullptr);
     });
     pairing_cancel=pairing_button(pairing_cover,"Cancel",140,77,111,[](lv_event_t*){
-        if(bluetooth_screen_pairing_allowed()&&(shown_state==SmartGattState::Compare||shown_state==SmartGattState::BondApproval))
+        if(manager_menu&&forget_confirm&&bluetooth_screen_pairing_allowed()){
+            forget_confirm=false;manager_refresh();return;
+        }
+        if(bluetooth_screen_pairing_allowed()&&(shown_state==SmartGattState::Compare||shown_state==SmartGattState::BondApproval||shown_state==SmartGattState::TrustApproval))
             smart_gatt_confirm(shown_generation,shown_number,false);
         pairing_close();
     });
-    if(!pairing_accept||!pairing_cancel){pairing_close();return false;}
+    if(manager)pairing_forget=pairing_button(pairing_cover,"Forget phone",180,0,48,[](lv_event_t*){
+        if(manager_menu&&bluetooth_screen_pairing_allowed()){forget_confirm=true;manager_refresh();}
+    });
+    if(!pairing_accept||!pairing_cancel||(manager&&!pairing_forget)){pairing_close();return false;}
     pairing_timer=lv_timer_create(pairing_refresh,200,nullptr);
     if(!pairing_timer){pairing_close();return false;}
     return true;
 }
 static void create_pairing_ui(){
-    pairing_button(bt_screen_root,"Pair phone",180,0,171,pairing_start);
+    pairing_button(bt_screen_root,"Pair phone",140,-76,171,pairing_start);
+    pairing_button(bt_screen_root,"Smart Link",140,76,171,manager_start);
     lv_obj_add_event_cb(bt_screen_root,[](lv_event_t*){pairing_close();},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
 

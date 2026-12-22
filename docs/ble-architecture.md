@@ -211,10 +211,64 @@ will use this same wire contract; it is not yet implemented.
   CI plus Android hardware verification remain validation gates; the
   probe is not a built APK. No throughput/current results are claimed.
 
-Next: Stage 4, BLE Smart Link Manager (trusted phone session, reconnect,
-service sessions and shared radio/power coordination). Stage 5 remains the
-root Connectivity Manager. None of those persistent services are enabled
-by this test checkpoint.
+## Stage 4A-4C: BLE Smart Link Manager trust and foreground reconnect
+
+One Android phone can be enrolled at a time. The existing **Pair phone**
+button remains a temporary diagnostic (never enrolls or replaces trust).
+**Smart Link** opens a separate locally protected manager dialog.
+
+- **4A – Trust record:** the manager stores a single versioned 34-byte
+  NVS record in `smart-link/trust-v1` (version, present flag, SHA-256
+  fingerprint). The fingerprint binds the resolved peer identity type and
+  bytes to the stored authenticated Secure Connections 128-bit peripheral
+  LTK, with a versioned domain separator. No raw LTK, name, MAC address
+  or application payload is persisted by the manager. This is a local
+  trust decision, separate from the native OS bond and Internet/service
+  authorization. The existing NimBLE key store remains responsible for
+  link security. A missing, malformed or unavailable record does not
+  authorize a peer. There is no implicit replacement.
+- **4B – Enrollment and revocation:** Enroll phone opens a bounded
+  discovery/security session, with the same numeric comparison requirement
+  for new bonds (an existing authenticated SC bond can also be explicitly
+  enrolled). A separate **Trust phone** confirmation after successful
+  security is required for persistent trust. Approve only when the intended
+  phone is connected; no remote action can grant trust. Enrollment
+  disconnects after committing trust and does not admit GATT data or
+  allocate RX/TX or CoC buffers. Cancel, timeout, context loss, stale
+  confirmation and write failure cannot authorize application data.
+  **Forget phone** has an explicit confirmation; revoke application
+  access before committing a durable empty record. Do not delete unrelated
+  HID/OS bonds. If flash fails, report failure and refuse new trusted
+  sessions in this boot until Forget succeeds; after reboot persistent
+  storage may still contain the old trust if the write did not commit.
+- **4C – Trusted foreground reconnect:** Connect advertises for at most
+  60 seconds. Match the existing enrolled SC bond before initiating link
+  security, and verify it again against the live encrypted authenticated
+  128-bit bonded handle before admitting GATT/CoC. A changed identity,
+  changed LTK, absent bond, fresh pairing or weaker encryption is rejected.
+  The new session generation requires fresh duplex negotiation, supports
+  the Stage 3 echo/Send test diagnostics, and has the same 120-second local
+  session deadline. No local confirmation is needed for the matching
+  enrolled bond, but the test must be started on the unlocked, visible
+  watch. Exiting the protected dialog, locking, screen-off, Off, or
+  disconnect releases the temporary setup lease. Existing scanners,
+  exclusive tools, Wi-Fi exclusion and SRAM admission rules are unchanged.
+
+This checkpoint intentionally does not turn the exclusive setup lease into
+an always-on claim. Next Stage 4D-F: shared/persistent connection ownership,
+bounded reconnection scheduling, and coordination with radio policy and
+Smart Power. Stage 4 service sessions will build on that lifecycle;
+Stage 5 remains responsible for Connectivity Manager gateway selection and
+Internet requests. No network relay, location sharing or new service grant
+is active in 4A-C.
+
+Regression: fresh and existing-bond enrollment, second local confirmation,
+no diagnostic enrollment, missing/changed/replaced bond rejection,
+authenticated reconnect on a new handle, both transports, revocation
+during failed teardown, storage failure/corruption, retention of the single
+trust record across sessions and Off/scan admission. Simulator/UI checks
+cannot prove the Android identity resolution and real NVS bond behavior;
+test on physical hardware before enabling background connections.
 
 ### Checkpoint validation
 

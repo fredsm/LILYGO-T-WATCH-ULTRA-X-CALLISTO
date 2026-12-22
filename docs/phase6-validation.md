@@ -245,3 +245,17 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
   points until closed. Reopening should use only the current new part.
 - Confirm saved Play remains independent and no track-file reads are
   requested by live marker advancement. Verify PSRAM returns on exit.
+
+
+## BLE Smart Link Stage 4A-4C
+
+Before moving to persistent ownership, run the foreground enrollment and
+trusted reconnect acceptance steps in [Smart Link v1](../phoneapp/SMART-LINK.md#trusted-phone-enrollment-and-foreground-reconnect-4a-4c).
+Repeat after reboot and Android private-address rotation, with a changed or
+missing OS bond and a different phone. Verify no trusted GATT/CoC data
+access prior to bond matching, no background advertising, and no
+unrelated bond removal on Forget. Repeat radio Off, screen lock, cancellation
+and failed enrollment while other radio tools exist; confirm lease recovery
+and memory after repeated sessions. Existing Wi-Fi exclusion and Smart Power
+behavior must be unchanged in this checkpoint. Record actual results before
+enabling continuous reconnection.

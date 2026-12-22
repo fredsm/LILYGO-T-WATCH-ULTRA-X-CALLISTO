@@ -7,9 +7,10 @@
 // Temporary, explicit Stage 2 setup/test session, not the Stage 4 trusted
 // phone manager. Diagnostic transport only, no services or automatic reconnect.
 enum class SmartGattState:uint8_t { Idle, Advertising, Securing, Compare, Confirming,
-    BondApproval, Ready, Stopping, Ended };
+    BondApproval, Ready, Stopping, Ended, TrustApproval };
 enum class SmartGattEnd:uint8_t { None, Cancelled, Timeout, Disconnected, Rejected,
-    Security, Busy, Driver, ContextLost, Protocol, TransportTimeout, IndicationFailed, SubscriptionLost, CocFailed };
+    Security, Busy, Driver, ContextLost, Protocol, TransportTimeout, IndicationFailed, SubscriptionLost, CocFailed, TrustSaved, TrustMismatch, TrustStorage };
+enum class SmartGattPurpose:uint8_t { Diagnostic, RawTest, Enroll, TrustedTest };
 struct SmartGattDiagnostics {
     smart_link::TransportStats transport{};
     uint32_t busy_writes=0,rejected_writes=0;
@@ -20,12 +21,15 @@ struct SmartGattSnapshot {
     SmartGattEnd end=SmartGattEnd::None;
     uint32_t generation=0,number=0,remaining_ms=0;
     SmartGattDiagnostics diagnostics{};
+    SmartGattPurpose purpose=SmartGattPurpose::Diagnostic;
 };
 // All lifecycle, confirmation and tick calls are UI-owned. allow_ui means
 // the local, unlocked, visible pairing UI is still entitled to proceed.
 // Default is the visible diagnostic echo. A future UI-owned service session
 // may opt out of echo, but must negotiate DuplexRecords for independent TX.
 bool smart_gatt_start(bool diagnostic_echo=true);
+// Smart Link Manager only: enrollment and one foreground trusted test.
+bool smart_gatt_start_managed(SmartGattPurpose purpose);
 enum class SmartLinkIo:uint8_t { Accepted, WouldBlock, NotReady, Invalid };
 // Generation-scoped, UI-only, bounded copy semantics; no wait for peer. Accepted
 // means queued locally, NOT delivered to the peer/application.
@@ -45,6 +49,8 @@ enum class SmartGattWrite:uint8_t { Accepted, Unauthorized, NotReady, Invalid, B
 #ifdef TWATCH_SIMULATOR
 // Host-side fixture events; no real connections / keys in the simulator.
 void smart_gatt_sim_connect(uint16_t handle);
+// Stable simulator bond identity/key generation, independent of ACL handle.
+void smart_gatt_sim_bond(uint32_t identity,uint32_t key_revision,bool known=true);
 void smart_gatt_sim_compare(uint32_t number);
 void smart_gatt_sim_security(bool authenticated,bool bonded,bool sc,uint8_t key_size=16);
 void smart_gatt_sim_disconnect();
