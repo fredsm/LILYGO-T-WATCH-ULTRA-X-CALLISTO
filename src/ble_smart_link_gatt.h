@@ -1,18 +1,25 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#include "ble_smart_link_protocol.h"
+#include "ble_smart_link_transport.h"
+#include "ble_smart_link_coc.h"
 
 // Temporary, explicit Stage 2 setup/test session, not the Stage 4 trusted
-// phone manager. No payloads, permanent advertising or automatic reconnect.
+// phone manager. Only diagnostic echo, no services or automatic reconnect.
 enum class SmartGattState:uint8_t { Idle, Advertising, Securing, Compare, Confirming,
     BondApproval, Ready, Stopping, Ended };
 enum class SmartGattEnd:uint8_t { None, Cancelled, Timeout, Disconnected, Rejected,
-    Security, Busy, Driver, ContextLost };
+    Security, Busy, Driver, ContextLost, Protocol, TransportTimeout, IndicationFailed, SubscriptionLost, CocFailed };
+struct SmartGattDiagnostics {
+    smart_link::TransportStats transport{};
+    uint32_t busy_writes=0,rejected_writes=0;
+    smart_link::CocStats coc{};
+};
 struct SmartGattSnapshot {
     SmartGattState state=SmartGattState::Idle;
     SmartGattEnd end=SmartGattEnd::None;
     uint32_t generation=0,number=0,remaining_ms=0;
+    SmartGattDiagnostics diagnostics{};
 };
 // All lifecycle, confirmation and tick calls are UI-owned. allow_ui means
 // the local, unlocked, visible pairing UI is still entitled to proceed.
@@ -25,6 +32,7 @@ bool smart_gatt_active();
 bool smart_gatt_connected();
 // Same access gate used by the real GATT capability reader and simulator.
 bool smart_gatt_capabilities(uint16_t handle,uint8_t (&out)[smart_link::capability_bytes]);
+enum class SmartGattWrite:uint8_t { Accepted, Unauthorized, NotReady, Invalid, Busy };
 
 #ifdef TWATCH_SIMULATOR
 // Host-side fixture events; no real connections / keys in the simulator.
@@ -34,4 +42,9 @@ void smart_gatt_sim_security(bool authenticated,bool bonded,bool sc,uint8_t key_
 void smart_gatt_sim_disconnect();
 void smart_gatt_sim_fail_start(bool fail);
 void smart_gatt_sim_unsupported_pairing();
+void smart_gatt_sim_subscribe(uint16_t handle,smart_link::Channel channel,bool enabled);
+SmartGattWrite smart_gatt_sim_write(uint16_t handle,smart_link::Channel channel,const uint8_t* data,size_t size);
+bool smart_gatt_sim_indication(smart_link::Packet& out);
+void smart_gatt_sim_ack(uint16_t handle,smart_link::Channel channel,bool success=true);
+void smart_gatt_sim_fail_indication(bool fail);
 #endif

@@ -16,10 +16,22 @@ enum Feature:uint16_t {
     SecurePairing=1u<<0, GattFallback=1u<<1, L2capCoc=1u<<2
 };
 constexpr uint16_t known_features=SecurePairing|GattFallback|L2capCoc;
+// Fixed baseline ATT values: no MTU negotiation required for fallback.
+constexpr size_t value_bytes=20,fragment_header_bytes=6,fragment_payload_bytes=value_bytes-fragment_header_bytes;
+constexpr uint16_t max_frame_bytes=256;
+// LE dynamic PSM, discovered over authenticated GATT, never an identity.
+// MTU fits one credit with the pinned NimBLE 248-byte MPS (including SDU length).
+constexpr uint16_t coc_psm=0x0081,coc_mtu=240,coc_min_peer_mtu=64;
+constexpr size_t coc_header_bytes=4;
+constexpr uint32_t coc_open_ms=10000;
+constexpr uint32_t step_timeout_ms=5000;
+enum class Channel:uint8_t { Control, Data };
+enum class Transport:uint8_t { None=0, Gatt=1, Coc=2 };
 struct Capabilities {
     uint8_t protocol_major=major,protocol_minor=minor;
     uint16_t features=SecurePairing,max_frame=0,psm=0;
 };
+inline Capabilities local_capabilities(bool coc=false){return {major,minor,uint16_t(SecurePairing|GattFallback|(coc?L2capCoc:0)),max_frame_bytes,uint16_t(coc?coc_psm:0)};}
 inline uint16_t le16(const uint8_t* p){return uint16_t(p[0])|(uint16_t(p[1])<<8);}
 inline void put16(uint8_t* p,uint16_t v){p[0]=uint8_t(v);p[1]=uint8_t(v>>8);}
 inline void encode_capabilities(uint8_t (&out)[capability_bytes],const Capabilities& c={}){
@@ -33,7 +45,7 @@ inline bool decode_capabilities(const uint8_t* p,size_t n,Capabilities& out){
        ((flags&L2capCoc)!=0)!=(psm!=0))return false;
     out={p[0],p[1],flags,frame,psm};return true;
 }
-// Reserved control envelope for 2D; no command accepted by 2A-2C.
+// Control envelope. Stage 2 accepts only Hello and SelectTransport requests.
 // [major, opcode, request ID LE16, payload length LE16, payload].
 constexpr size_t control_header_bytes=6,max_control_payload=64;
 enum class Opcode:uint8_t { Hello=1, HelloReply=2, SelectTransport=3, Status=4 };
@@ -43,5 +55,29 @@ inline bool decode_control(const uint8_t* p,size_t n,ControlHeader& out){
     const auto id=le16(p+2),len=le16(p+4);
     if(!id||len>max_control_payload||n!=control_header_bytes+len)return false;
     out={Opcode(p[1]),id,len};return true;
+}
+inline size_t encode_control(uint8_t (&out)[value_bytes],Opcode op,uint16_t id,const uint8_t* payload,size_t n){
+    if(!id||n>value_bytes-control_header_bytes||(!payload&&n))return 0;
+    out[0]=major;out[1]=uint8_t(op);put16(out+2,id);put16(out+4,uint16_t(n));
+    for(size_t i=0;i<n;++i)out[control_header_bytes+i]=payload[i];
+    return control_header_bytes+n;
+}
+// One ordered logical frame per direction. No zero-length, sparse or
+// overlapping chunks; canonical fragment size prevents tiny-write floods.
+struct Fragment {uint16_t id,offset,total;size_t size;};
+inline bool decode_fragment(const uint8_t* p,size_t n,Fragment& out){
+    if(!p||n<=fragment_header_bytes||n>value_bytes)return false;
+    const uint16_t id=le16(p),offset=le16(p+2),total=le16(p+4);
+    if(!id||!total||total>max_frame_bytes||offset>=total||offset%fragment_payload_bytes)return false;
+    const size_t remaining=total-offset,expected=remaining<fragment_payload_bytes?remaining:fragment_payload_bytes;
+    if(n!=fragment_header_bytes+expected)return false;
+    out={id,offset,total,expected};return true;
+}
+inline size_t encode_fragment(uint8_t (&out)[value_bytes],uint16_t id,uint16_t offset,uint16_t total,const uint8_t* frame){
+    if(!frame||!id||!total||total>max_frame_bytes||offset>=total||offset%fragment_payload_bytes)return 0;
+    const size_t remaining=total-offset,n=remaining<fragment_payload_bytes?remaining:fragment_payload_bytes;
+    put16(out,id);put16(out+2,offset);put16(out+4,total);
+    for(size_t i=0;i<n;++i)out[fragment_header_bytes+i]=frame[offset+i];
+    return fragment_header_bytes+n;
 }
 }

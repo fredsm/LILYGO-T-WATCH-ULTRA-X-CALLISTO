@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <cstring>
+#include <new>
 #ifndef TWATCH_SIMULATOR
 #include <nimconfig.h>
 extern "C" {
@@ -20,10 +21,24 @@ namespace {
 constexpr auto owner=BleOwner::SmartLinkSetup;
 constexpr uint16_t no_handle=0xffff;
 constexpr uint32_t discover_ms=60000,security_ms=30000,session_ms=120000;
-enum class EventKind:uint8_t { Connect, Compare, Encryption, Disconnect, AdvEnd, Unsupported };
-struct Event {EventKind kind;uint16_t handle;uint32_t value;};
+using smart_link::Channel;
+using smart_link::Phase;
+enum class EventKind:uint8_t { Connect, Compare, Encryption, Disconnect, AdvEnd, Unsupported, Write, Ack, IndicationFailed };
+struct Event {EventKind kind;uint16_t handle;uint32_t value;uint8_t length=0,bytes[smart_link::value_bytes]{};};
 ToolQueue<Event> events;
 std::atomic<bool> accepting{false},authorized{false},overflow{false};
+std::atomic<bool> input_busy{false},transport_started{false},subscription_lost{false};
+std::atomic<uint32_t> subscriptions{0};
+// GAP/GATT service-change indications may be emitted by NimBLE itself when
+// restoring a bond. Do not compete with the standard service's ATT slot.
+std::atomic<bool> other_indication{false};
+std::atomic<Phase> published_phase{Phase::AwaitHello};
+std::atomic<uint32_t> busy_writes{0},rejected_writes{0};
+smart_link::GattTransport* transport=nullptr;
+smart_link::TransportStats last_transport{};
+smart_link::CocStats last_coc{};
+uint32_t coc_deadline=0;
+std::atomic<uint16_t> coc_selection_pending{0};
 std::atomic<uint16_t> live{no_handle};
 std::atomic<uint32_t> access_deadline{0};
 SmartGattState state=SmartGattState::Idle;
@@ -49,6 +64,63 @@ void disconnected(uint16_t h){
     }
 }
 bool current(uint16_t h){return h!=no_handle&&h==live.load();}
+bool secure(uint16_t h,bool require_sc);
+bool access_allowed(uint16_t h){
+    return authorized&&!overflow&&!subscription_lost&&current(h)&&!expired(millis(),access_deadline)&&
+        ble_exclusive_owner()==owner&&radio_mode_allows(RadioKind::Bluetooth)&&ble_host_ready()&&
+        !radio_manager_stats().suspended&&secure(h,false)&&authorized&&current(h);
+}
+bool coc_access_allowed(uint16_t h){return subscriptions==3&&access_allowed(h);}
+void subscribe(uint16_t h,Channel channel,bool enabled){
+    if(!current(h))return;
+    const uint32_t bit=channel==Channel::Control?1:2;
+    if(enabled)subscriptions.fetch_or(bit);
+    else{
+        const auto old=subscriptions.fetch_and(~bit);
+        if((old&bit)&&transport_started){subscription_lost=true;authorized=false;}
+    }
+}
+SmartGattWrite submit_write(uint16_t h,Channel channel,const uint8_t* bytes,size_t n){
+    auto reject=[](SmartGattWrite why){++rejected_writes;return why;};
+    if(!access_allowed(h))return reject(SmartGattWrite::Unauthorized);
+    if(subscriptions!=3)return reject(SmartGattWrite::NotReady);
+    if(!bytes||!n||n>smart_link::value_bytes)return reject(SmartGattWrite::Invalid);
+    if(input_busy){++busy_writes;return SmartGattWrite::Busy;}
+    const auto phase=published_phase.load();
+    if(channel==Channel::Control){
+        smart_link::ControlHeader hdr{};
+        if(!smart_link::decode_control(bytes,n,hdr))return reject(SmartGattWrite::Invalid);
+        if(!((phase==Phase::AwaitHello&&hdr.opcode==smart_link::Opcode::Hello)||
+           (phase==Phase::AwaitSelection&&hdr.opcode==smart_link::Opcode::SelectTransport)))
+            return reject(SmartGattWrite::NotReady);
+    }else{
+        smart_link::Fragment fragment{};
+        if(phase!=Phase::Active)return reject(SmartGattWrite::NotReady);
+        if(!smart_link::decode_fragment(bytes,n,fragment))return reject(SmartGattWrite::Invalid);
+    }
+    bool expected=false;
+    if(!input_busy.compare_exchange_strong(expected,true)){++busy_writes;return SmartGattWrite::Busy;}
+    transport_started=true;
+    Event ev{EventKind::Write,h,uint32_t(channel)};ev.length=uint8_t(n);memcpy(ev.bytes,bytes,n);
+    if(!events.send(ev)){
+        // No ambiguous successful ATT write if the bounded queue is full.
+        overflow=true;authorized=false;++busy_writes;return SmartGattWrite::Busy;
+    }
+    return SmartGattWrite::Accepted;
+}
+void indication_ack(uint16_t h,Channel channel,bool success){
+    if(!current(h))return;
+    // Open the CoC admission gate in the *host's* status-confirmation
+    // callback, not on the later UI tick. The Android socket may connect
+    // immediately after its stack acknowledges Status. No earlier packet
+    // (including the write response or initial TX event) can arm the gate.
+    if(channel==Channel::Control){
+        const auto limit=coc_selection_pending.exchange(0);
+        if(limit&&success&&!smart_coc_arm(h,limit))success=false;
+    }
+    if(!success)authorized=false;
+    post(success?EventKind::Ack:EventKind::IndicationFailed,h,uint32_t(channel));
+}
 bool check(int rc,const char* where){
     if(!rc)return true;
     radio_note_failure(RadioFailure::Driver,where,rc);return false;
@@ -63,6 +135,7 @@ const ble_uuid128_t service_uuid=SMART_UUID(smart_link::service_id),
 #undef SMART_UUID
 ble_gatt_chr_def characteristics[5]{};
 ble_gatt_svc_def services[2]{};
+uint16_t control_handle=0,tx_handle=0;
 
 // Live security is checked again on every read. A successful security event
 // alone is not access approval. Check the stored SC property once on UI
@@ -89,8 +162,22 @@ int smart_access(uint16_t h,uint16_t,struct ble_gatt_access_ctxt* ctxt,void*){
         if(!smart_gatt_capabilities(h,bytes))return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
         return os_mbuf_append(ctxt->om,bytes,sizeof(bytes))?BLE_ATT_ERR_INSUFFICIENT_RES:0;
     }
-    // The reserved control/data characteristics must not accept even a single
-    // byte until the later transport stages define and authorize a session.
+    if(ctxt->op==BLE_GATT_ACCESS_OP_WRITE_CHR){
+        const bool control=!ble_uuid_cmp(ctxt->chr->uuid,&control_uuid.u);
+        if(!control&&ble_uuid_cmp(ctxt->chr->uuid,&rx_uuid.u))return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+        uint8_t bytes[smart_link::value_bytes]{};
+        const auto n=OS_MBUF_PKTLEN(ctxt->om);
+        if(!n||n>sizeof(bytes)||os_mbuf_copydata(ctxt->om,0,n,bytes)){
+            ++rejected_writes;return access_allowed(h)?BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN:BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+        }
+        switch(submit_write(h,control?Channel::Control:Channel::Data,bytes,n)){
+            case SmartGattWrite::Accepted:return 0;
+            case SmartGattWrite::Unauthorized:return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+            case SmartGattWrite::Busy:return BLE_ATT_ERR_INSUFFICIENT_RES;
+            case SmartGattWrite::Invalid:return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            default:return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+        }
+    }
     return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
 }
 void characteristic(ble_gatt_chr_def& c,const ble_uuid128_t& uuid,uint16_t flags){
@@ -119,6 +206,18 @@ int gap_event(struct ble_gap_event* ev,void*){
             }
             break;
         case BLE_GAP_EVENT_ADV_COMPLETE:if(live==no_handle)post(EventKind::AdvEnd);break;
+        case BLE_GAP_EVENT_SUBSCRIBE:
+            if(ev->subscribe.attr_handle==control_handle||ev->subscribe.attr_handle==tx_handle)
+                subscribe(ev->subscribe.conn_handle,ev->subscribe.attr_handle==control_handle?Channel::Control:Channel::Data,ev->subscribe.cur_indicate);
+            break;
+        case BLE_GAP_EVENT_NOTIFY_TX:
+            if(ev->notify_tx.indication&&current(ev->notify_tx.conn_handle)){
+                if(ev->notify_tx.attr_handle==control_handle||ev->notify_tx.attr_handle==tx_handle){
+                    if(ev->notify_tx.status!=0)indication_ack(ev->notify_tx.conn_handle,
+                        ev->notify_tx.attr_handle==control_handle?Channel::Control:Channel::Data,ev->notify_tx.status==BLE_HS_EDONE);
+                }else other_indication=ev->notify_tx.status==0;
+            }
+            break;
         case BLE_GAP_EVENT_REPEAT_PAIRING:
             // Never delete/replace a peer's stored bond silently.
             if(current(ev->repeat_pairing.conn_handle))post(EventKind::Unsupported,ev->repeat_pairing.conn_handle);
@@ -139,10 +238,18 @@ bool setup_gatt(){
     characteristic(characteristics[1],control_uuid,BLE_GATT_CHR_F_WRITE|BLE_GATT_CHR_F_WRITE_ENC|BLE_GATT_CHR_F_WRITE_AUTHEN|BLE_GATT_CHR_F_INDICATE);
     characteristic(characteristics[2],rx_uuid,BLE_GATT_CHR_F_WRITE|BLE_GATT_CHR_F_WRITE_ENC|BLE_GATT_CHR_F_WRITE_AUTHEN);
     characteristic(characteristics[3],tx_uuid,BLE_GATT_CHR_F_INDICATE);
+    control_handle=tx_handle=0;characteristics[1].val_handle=&control_handle;characteristics[3].val_handle=&tx_handle;
     services[0]={};services[0].type=BLE_GATT_SVC_TYPE_PRIMARY;
     services[0].uuid=&service_uuid.u;services[0].characteristics=characteristics;
     return check(ble_gatts_count_cfg(services),"Smart Link GATT count")&&
-        check(ble_gatts_add_svcs(services),"Smart Link GATT add")&&check(ble_gatts_start(),"Smart Link GATT start");
+        check(ble_gatts_add_svcs(services),"Smart Link GATT add")&&check(ble_gatts_start(),"Smart Link GATT start")&&control_handle&&tx_handle;
+}
+bool send_indication(uint16_t h,const smart_link::Packet& packet){
+    if(!access_allowed(h)||subscriptions!=3||other_indication)return false;
+    auto* mbuf=ble_hs_mbuf_from_flat(packet.bytes,packet.length);
+    if(!mbuf)return false;
+    // NimBLE takes ownership of the mbuf on success AND error.
+    return check(ble_gatts_indicate_custom(h,packet.channel==Channel::Control?control_handle:tx_handle,mbuf),"Smart Link indication");
 }
 bool advertise(){
     // Flags and one complete 128-bit UUID fit a legacy packet; name in scan
@@ -169,6 +276,8 @@ bool compare_reply(uint16_t h,bool accept){
 #else
 std::atomic<bool> sim_secure{false},sim_sc{false};
 bool sim_start_fail=false;
+bool sim_indication_fail=false,sim_indication_pending=false;
+smart_link::Packet sim_indication{};
 bool setup_gatt(){sim_secure=false;sim_sc=false;return !sim_start_fail;}
 bool advertise(){
     const uint8_t fixture[]={2,1,6};
@@ -177,11 +286,27 @@ bool advertise(){
 bool initiate(uint16_t h){return current(h);}
 bool compare_reply(uint16_t h,bool){return current(h);}
 bool secure(uint16_t h,bool require_sc){return current(h)&&sim_secure&&(!require_sc||sim_sc);}
+bool send_indication(uint16_t h,const smart_link::Packet& packet){
+    if(!access_allowed(h)||subscriptions!=3||sim_indication_fail||sim_indication_pending)return false;
+    sim_indication=packet;sim_indication_pending=true;return true;
+}
 #endif
 
+void release_transport(){
+    if(!transport)return;
+    last_transport=transport->stats();transport->~GattTransport();
+    volatile uint8_t* bytes=reinterpret_cast<volatile uint8_t*>(transport);
+    for(size_t i=0;i<sizeof(*transport);++i)bytes[i]=0;
+    tw_memory::release(MemoryOwner::Bluetooth,transport,sizeof(*transport));transport=nullptr;
+}
 void finish(){
     live=no_handle;handle=no_handle;accepting=false;authorized=false;
-    number=0;deadline=0;access_deadline=0;events.close();state=SmartGattState::Ended;
+    number=0;deadline=0;access_deadline=0;events.close();release_transport();
+    last_coc=smart_coc_stats();smart_coc_release();coc_deadline=0;coc_selection_pending=0;state=SmartGattState::Ended;
+    subscriptions=0;input_busy=false;transport_started=false;
+#ifdef TWATCH_SIMULATOR
+    sim_indication_pending=false;sim_indication={};
+#endif
     releasing=false;context_valid=false;boot_risk_set(BootRisk::None);
 }
 void end(SmartGattEnd why){
@@ -206,6 +331,7 @@ void ready(uint32_t now){
 
 bool smart_gatt_start(){
     if(smart_gatt_active())return false;
+    last_transport={};last_coc={};busy_writes=0;rejected_writes=0;coc_selection_pending=0;
     if(radio_control_driver_busy()||!radio_mode_allows(RadioKind::Bluetooth)||radio_manager_stats().suspended){
         state=SmartGattState::Ended;reason=SmartGattEnd::Busy;return false;
     }
@@ -214,15 +340,25 @@ bool smart_gatt_start(){
         radio_note_failure(RadioFailure::LowMemory,"Smart Link event queue");
         reason=SmartGattEnd::Driver;state=SmartGattState::Ended;return false;
     }
+    void* storage=tw_memory::allocate(MemoryOwner::Bluetooth,sizeof(smart_link::GattTransport));
+    if(!storage){
+        events.close();radio_note_failure(RadioFailure::LowMemory,"Smart Link frame buffer");
+        reason=SmartGattEnd::Driver;state=SmartGattState::Ended;return false;
+    }
+    transport=new(storage) smart_link::GattTransport{};
     if(!ble_exclusive_acquire(owner)){
-        events.close();state=SmartGattState::Ended;reason=SmartGattEnd::Busy;return false;
+        events.close();release_transport();state=SmartGattState::Ended;reason=SmartGattEnd::Busy;return false;
     }
     if(++generation==0)++generation;
     state=SmartGattState::Advertising;reason=SmartGattEnd::None;
     comparison_accepted=security_seen=releasing=false;context_valid=true;number=0;
     authorized=false;overflow=false;live=no_handle;handle=no_handle;
+    subscriptions=0;input_busy=false;transport_started=false;subscription_lost=false;other_indication=false;published_phase=Phase::AwaitHello;
     boot_risk_set(BootRisk::SmartLinkGatt);
     if(!setup_gatt()){end(SmartGattEnd::Driver);return false;}
+    // Optional CoC registration failure must not break the established GATT
+    // fallback. Advertise the capability only if all CoC resources exist.
+    transport->configure(smart_coc_register(coc_access_allowed));
     deadline=millis()+discover_ms;accepting=true;
     if(!advertise()){end(SmartGattEnd::Driver);return false;}
     boot_risk_set(BootRisk::None);return true;
@@ -233,12 +369,13 @@ bool smart_gatt_connected(){return live!=no_handle&&smart_gatt_active();}
 SmartGattSnapshot smart_gatt_snapshot(){
     const uint32_t now=millis();
     return {state,reason,generation,state==SmartGattState::Compare?number:0,
-        smart_gatt_active()&&!expired(now,deadline)?deadline-now:0};
+        smart_gatt_active()&&!expired(now,deadline)?deadline-now:0,
+        {transport?transport->stats():last_transport,busy_writes.load(),rejected_writes.load(),
+         transport?smart_coc_stats():last_coc}};
 }
 bool smart_gatt_capabilities(uint16_t h,uint8_t (&out)[smart_link::capability_bytes]){
-    if(!authorized||overflow||!current(h)||expired(millis(),access_deadline)||
-       !radio_mode_allows(RadioKind::Bluetooth)||!ble_host_ready()||!secure(h,false))return false;
-    smart_link::encode_capabilities(out);return true;
+    if(!access_allowed(h))return false;
+    smart_link::encode_capabilities(out,smart_link::local_capabilities(smart_coc_available()));return true;
 }
 bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
     if(!context_valid||token!=generation||expired(millis(),deadline)||!current(handle)||
@@ -271,7 +408,9 @@ void smart_gatt_tick(bool allow_ui){
     }
     if(ble_exclusive_owner()!=owner||!ble_host_ready()){end(SmartGattEnd::Driver);return;}
     if(overflow){end(SmartGattEnd::Driver);return;}
+    if(subscription_lost){end(SmartGattEnd::SubscriptionLost);return;}
     const auto now=millis();if(expired(now,deadline)){end(SmartGattEnd::Timeout);return;}
+    if(state==SmartGattState::Ready&&transport->timed_out(now)){end(SmartGattEnd::TransportTimeout);return;}
     RadioTransition lock;if(!lock)return;
     Event ev{};
     for(unsigned n=0;n<8&&events.receive(ev);++n){
@@ -281,6 +420,23 @@ void smart_gatt_tick(bool allow_ui){
         }
         if(ev.kind==EventKind::Disconnect){end(SmartGattEnd::Disconnected);return;}
         if(!current(ev.handle)){end(SmartGattEnd::Disconnected);return;}
+        if(ev.kind==EventKind::IndicationFailed){end(SmartGattEnd::IndicationFailed);return;}
+        if(ev.kind==EventKind::Write||ev.kind==EventKind::Ack){
+            if(state!=SmartGattState::Ready||!access_allowed(ev.handle)||subscriptions!=3){
+                end(subscription_lost?SmartGattEnd::SubscriptionLost:SmartGattEnd::Security);return;
+            }
+            const auto channel=Channel(ev.value);
+            const bool ok=ev.kind==EventKind::Write?transport->consume(channel,ev.bytes,ev.length,now):transport->acknowledge(channel,now);
+            if(!ok){++rejected_writes;end(SmartGattEnd::Protocol);return;}
+            if(transport->stats().phase==Phase::AwaitCoc&&published_phase!=Phase::AwaitCoc){
+                auto coc=smart_coc_stats().state;
+                if(coc!=smart_link::CocState::Armed&&coc!=smart_link::CocState::Opening&&coc!=smart_link::CocState::Connected){end(SmartGattEnd::CocFailed);return;}
+                coc_deadline=now+smart_link::coc_open_ms;
+            }
+            published_phase=transport->stats().phase;
+            if(!transport->busy())input_busy=false;
+            continue;
+        }
         if(ev.kind==EventKind::Connect&&state==SmartGattState::Advertising){
             handle=ev.handle;state=SmartGattState::Securing;deadline=now+security_ms;
             // A secure restored bond may already be live. New sessions still
@@ -297,7 +453,27 @@ void smart_gatt_tick(bool allow_ui){
             else{end(SmartGattEnd::Security);return;}
         }else{end(SmartGattEnd::Security);return;}
     }
-    if(state==SmartGattState::Ready&&!secure(handle,false))end(SmartGattEnd::Security);
+    if(state==SmartGattState::Ready){
+        if(!access_allowed(handle)){end(subscription_lost?SmartGattEnd::SubscriptionLost:SmartGattEnd::Security);return;}
+        const auto coc=smart_coc_stats();
+        if(coc.state==smart_link::CocState::Fault||coc.state==smart_link::CocState::Closed){end(SmartGattEnd::CocFailed);return;}
+        if(transport->stats().phase==Phase::AwaitCoc){
+            if(coc.state==smart_link::CocState::Connected){transport->coc_connected();published_phase=Phase::CocActive;}
+            else if(expired(now,coc_deadline)){
+                // Only an unopened channel may return to selection. A native
+                // accepted channel must quiesce by ending the entire session.
+                if(!smart_coc_unopened()||!transport->coc_unopened()){end(SmartGattEnd::CocFailed);return;}
+                published_phase=Phase::AwaitSelection;
+            }
+        }
+        if(smart_coc_timed_out(now)){end(SmartGattEnd::TransportTimeout);return;}
+        smart_link::Packet packet{};
+        if(!other_indication&&transport->next(packet,now)){
+            if(packet.channel==Channel::Control&&packet.bytes[1]==uint8_t(smart_link::Opcode::Status)&&
+               transport->stats().selected==smart_link::Transport::Coc)coc_selection_pending=transport->stats().frame_limit;
+            if(!send_indication(handle,packet)){end(SmartGattEnd::IndicationFailed);return;}
+        }
+    }
 }
 
 #ifdef TWATCH_SIMULATOR
@@ -312,4 +488,15 @@ void smart_gatt_sim_security(bool authenticated,bool bonded,bool sc,uint8_t key_
 void smart_gatt_sim_disconnect(){disconnected(live);ble_host_sim_set_connections(0);sim_secure=false;}
 void smart_gatt_sim_fail_start(bool fail){sim_start_fail=fail;}
 void smart_gatt_sim_unsupported_pairing(){post(EventKind::Unsupported,live);}
+void smart_gatt_sim_subscribe(uint16_t h,Channel channel,bool enabled){subscribe(h,channel,enabled);}
+SmartGattWrite smart_gatt_sim_write(uint16_t h,Channel channel,const uint8_t* bytes,size_t n){return submit_write(h,channel,bytes,n);}
+bool smart_gatt_sim_indication(smart_link::Packet& out){
+    if(!sim_indication_pending)return false;
+    out=sim_indication;return true;
+}
+void smart_gatt_sim_ack(uint16_t h,Channel channel,bool success){
+    if(current(h)&&sim_indication_pending&&sim_indication.channel==channel){sim_indication_pending=false;sim_indication={};}
+    indication_ack(h,channel,success);
+}
+void smart_gatt_sim_fail_indication(bool fail){sim_indication_fail=fail;}
 #endif

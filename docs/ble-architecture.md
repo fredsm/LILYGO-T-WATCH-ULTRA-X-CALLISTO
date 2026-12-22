@@ -61,7 +61,7 @@ Next milestones, in order:
    request management. Smart Power governs connection parameters and energy
    across the layers.
 
-## Stage 2A-2C: Smart Link GATT setup (Android first)
+## Stage 2A-2F: Smart Link GATT setup and fallback (Android first)
 
 The phone is the BLE central/client; CALLISTO is the peripheral/server. See
 [Smart Link v1 wire contract and Android test procedure](../phoneapp/SMART-LINK.md).
@@ -69,11 +69,13 @@ This is a temporary setup/test capability, **not** a trusted phone service or
 an Internet gateway. The old Threat Radar Phone Link remains disabled.
 
 - `ble_smart_link_protocol.h` specifies the independent service UUID family,
-  a fixed 12-byte capabilities record and the reserved control envelope.
-  Version 1.0 reports SecurePairing only; frame limit and CoC PSM are zero.
+  a fixed 12-byte capabilities record, control envelope and data fragments.
+  Version 1.0 reports SecurePairing + GattFallback, frame limit 256 and
+  CoC PSM zero.
 - `ble_smart_link_gatt.cpp` registers one service and four characteristics on
-  the existing NimBLE host. Control/RX/TX are reserved; no data or control
-  writes are accepted and no indications are sent in this checkpoint.
+  the existing NimBLE host. Control negotiates common capabilities and selects
+  GATT; RX and TX implement a diagnostic echo after the selected transport's
+  status indication is confirmed. No gateway or other service dispatch.
 - Bluetooth > **Pair phone** creates the local setup dialog on demand. Only
   one central is allowed. Advertising is limited to 60 seconds at 100-150 ms
   intervals. Connection security/local approval has a separate 30-second
@@ -83,14 +85,24 @@ an Internet gateway. The old Threat Radar Phone Link remains disabled.
   the digits on both devices. Legacy/unsupported pairing actions fail closed.
   An existing SC-authenticated bond also requires explicit local approval
   of every test session. No bond is silently removed or replaced.
-- Capability reads require a live encrypted, authenticated bonded link,
+- Capability reads, control/data writes and indications require a live encrypted, authenticated bonded link,
   the current locally approved session and an unexpired deadline. The
   stored SC attribute is verified on approval; the temporary key record
   is wiped, never logged. Do not mistake an encrypted link for application
   trust: Stage 4 must separately authorize service access.
 - Eight fixed-size events in an on-demand PSRAM queue cross from host to UI.
   The UI consumes at most eight events per tick; overflow revokes access.
-  No application payload buffer or permanent background task is allocated.
+  `ble_smart_link_transport.h` is a UI-owned pure negotiation/framing engine;
+  one on-demand 256-byte logical frame buffer doubles as RX reassembly and
+  TX echo storage, with fixed 20-byte ATT values and one indication in flight.
+  No permanent background task, unbounded buffer or service dispatch.
+  Control/RX writes reserve one bounded input slot; busy is reported as an
+  unaccepted ATT write, not a successful drop. Strict ordering, nonzero
+  increasing IDs and a five-second incomplete-frame/indication deadline
+  prevent overlapping frames and ambiguous retries. Both indication CCCDs
+  must be enabled; subscription loss during negotiation/transfer ends setup.
+  The dialog reports confirmed RX/TX frame and byte totals, busy/rejected
+  writes and stop reason; it does not log payloads or secrets.
   UI confirmation includes the current session generation and displayed
   number; stale confirmations are rejected. The pairing dialog is excluded
   from local screenshots and Panel screen capture/control.
@@ -105,11 +117,58 @@ an Internet gateway. The old Threat Radar Phone Link remains disabled.
   this temporary exclusive lease to become an always-on phone connection.
   PM8 protects the test session without requesting adaptive intervals.
 
-Next 2D-2F: capability negotiation and session setup, bounded GATT fallback
-framing/backpressure, diagnostics and transport validation. Stage 3 supplies
-CoC; Stage 4 supplies trusted device enrollment/revocation, persistent
+Stage 3 supplies CoC; Stage 4 supplies trusted device enrollment/revocation, persistent
 reconnection and service authorization. The Android native companion app
 will use this same wire contract; it is not yet implemented.
+
+## Stage 3A-3C: native LE CoC bring-up
+
+- The existing firmware build enables `CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1`
+  for the pinned NimBLE-Arduino 2.5.1 host. EATT remains disabled. No second
+  host, alternate environment, vendor-source patch or permanent task.
+- `ble_smart_link_coc.*` registers one listener at LE dynamic PSM 0x0081
+  after acquiring the same SmartLinkSetup lease. GATT advertises CoC only
+  after listener and memory admission succeed; otherwise the unchanged
+  Stage 2 GATT fallback remains available. Hello intersects features and
+  selected frame size. A successful CoC Status indication **confirmation**
+  on the host task arms the same-handle, authenticated, locally approved
+  CoC accept gate. A CCCD alone, PSM knowledge or ATT write response never
+  authorizes it. There is one native channel and no automatic reconnect.
+- CoC accepts an SDU MTU of 240 bytes, fitting exactly one receive credit
+  with the pinned 248-byte MPS; the build statically checks this assumption.
+  The peer's SDU MTU must be at least 64, bounding each 260-byte record to at
+  most five outbound segments. One 256-byte logical payload plus four-byte
+  frame header is reassembled independently of SDU boundaries. Diagnostic
+  echo only: no service invocation, packet relay, independent full-duplex
+  application streams or new Internet authorization in this checkpoint.
+- Two on-demand 320-byte native mbuf blocks plus one bounded PSRAM stream
+  buffer preserve a one-SDU credit window and avoid consuming MSYS buffers
+  for complete application records. Native packet assembly still uses the
+  normal host/controller pools. The pinned host does not clear its stored
+  RX pointer when calling DATA_RECEIVED; keep that mbuf channel-owned until
+  `recv_ready` installs the replacement, then free the old pointer. On
+  teardown the pinned host frees its retained RX/TX slots; release the
+  application pool only after cooperative host quiescence. A stalled TX SDU
+  is owned by NimBLE until its unstall/error callback; no resend or freeing
+  it from UI. CoC pointers, stream processing and nonblocking credit/TX
+  operations remain on the host task; only bounded counters cross to UI.
+- The test session preserves the Stage 2 120-second local approval, screen
+  privacy, cancellation and radio Off behavior. If no CoC request has been
+  accepted within ten seconds after Status, close its admission gate and
+  return to selection for explicit GATT fallback. Once admitted, ambiguity
+  (disconnect/send/protocol failure) ends the session, never silently replays
+  bytes. Five-second partial-record and stalled-TX deadlines are enforced.
+- Pairing UI shows selected transport and CoC completed RX/submitted TX
+  record/byte counters, stalls and denied channel requests. Simulator tests
+  cover confirmation ordering, same-handle gate, 1/256-byte split echo,
+  credit stall/resume, duplicate and oversized frames, unopened fallback,
+  optional setup failure, transfer timeout, socket loss, Off and failed
+  host stop. Native credit behavior, pool accounting, Android interoperability
+  and memory/current/throughput are hardware validation items, not measured.
+
+Next Stage 3D-3F: reusable bidirectional transport interface and independent
+send/receive flow, transport policy/diagnostics and validation with a native
+Android CoC client. Stage 4 still owns the trusted phone session manager.
 
 ### Checkpoint validation
 
@@ -119,7 +178,13 @@ manager against a simulated host, including startup/scan/stop failures,
 allocation failure, bounded dispatch, queue overflow, membership changes,
 Wi-Fi admission, typed exclusive leases, scan promotion, bounded advertisements,
 stop retry, authenticated-handle interval negotiation, HID state transitions,
-and independent owner release. The test cannot validate
+and independent owner release. It also covers local approval before any
+application write, subscription admission, capability negotiation and lower
+frame limit, 1/37/256-byte echo, confirmed indications, input backpressure,
+replay/gap/length rejection, partial transfer deadlines, indication failure,
+subscription loss, disconnect, Off and payload/lease cleanup. The simulator
+screen regression exercises negotiation and echo counters in the local UI.
+The tests cannot validate
 actual VHCI, HCI timing, pairing interoperability or controller RAM consumption.
 
 On the baseline branch and again on this checkpoint, record firmware image

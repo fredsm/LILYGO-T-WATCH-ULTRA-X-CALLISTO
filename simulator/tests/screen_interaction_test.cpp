@@ -510,9 +510,48 @@ int main(){
  CHECK(label(lv_screen_active(),"000042",true)&&click("Confirm"));
  smart_gatt_sim_security(true,true,true);pump(400);
  CHECK(label(lv_screen_active(),"Secure test session ready")&&!panel_screen_content_safe());
+ {
+     using namespace smart_link;
+     smart_gatt_sim_subscribe(21,Channel::Control,true);smart_gatt_sim_subscribe(21,Channel::Data,true);
+     uint8_t value[value_bytes]{},capabilities[capability_bytes]{};
+     encode_capabilities(capabilities,local_capabilities());
+     auto n=encode_control(value,Opcode::Hello,1,capabilities,sizeof(capabilities));
+     CHECK(smart_gatt_sim_write(21,Channel::Control,value,n)==SmartGattWrite::Accepted);pump(200);
+     smart_gatt_sim_ack(21,Channel::Control);pump(400);
+     CHECK(label(lv_screen_active(),"Capabilities negotiated"));
+     const uint8_t gatt[]={uint8_t(Transport::Gatt)};
+     n=encode_control(value,Opcode::SelectTransport,2,gatt,sizeof(gatt));
+     CHECK(smart_gatt_sim_write(21,Channel::Control,value,n)==SmartGattWrite::Accepted);pump(200);
+     smart_gatt_sim_ack(21,Channel::Control);pump(400);
+     CHECK(label(lv_screen_active(),"GATT fallback ready"));
+     const uint8_t fixture[]={1,2,3};n=encode_fragment(value,1,0,sizeof(fixture),fixture);
+     CHECK(smart_gatt_sim_write(21,Channel::Data,value,n)==SmartGattWrite::Accepted);pump(200);
+     smart_gatt_sim_ack(21,Channel::Data);pump(400);
+     CHECK(label(lv_screen_active(),"RX 3 B / 1 frames")&&label(lv_screen_active(),"TX 3 B / 1 frames"));
+ }
  CHECK(click("Stop"));pump(200);
  CHECK(!smart_gatt_active()&&!bluetooth_screen_pairing_visible());
  CHECK(click("Pair phone"));pump(200);CHECK(smart_gatt_active());
+ {
+     using namespace smart_link;
+     smart_gatt_sim_connect(22);pump(200);smart_gatt_sim_security(true,true,true);pump(400);
+     CHECK(click("Confirm"));pump(200);
+     smart_gatt_sim_subscribe(22,Channel::Control,true);smart_gatt_sim_subscribe(22,Channel::Data,true);
+     uint8_t value[value_bytes]{},capabilities[capability_bytes]{};
+     encode_capabilities(capabilities,local_capabilities(true));
+     auto n=encode_control(value,Opcode::Hello,1,capabilities,sizeof(capabilities));
+     CHECK(smart_gatt_sim_write(22,Channel::Control,value,n)==SmartGattWrite::Accepted);pump(200);
+     smart_gatt_sim_ack(22,Channel::Control);pump(200);
+     const uint8_t coc[]={uint8_t(Transport::Coc)};
+     n=encode_control(value,Opcode::SelectTransport,2,coc,sizeof(coc));
+     CHECK(smart_gatt_sim_write(22,Channel::Control,value,n)==SmartGattWrite::Accepted);pump(200);
+     smart_gatt_sim_ack(22,Channel::Control);pump(400);
+     CHECK(label(lv_screen_active(),"CoC selected"));
+     CHECK(smart_coc_sim_connect(22));pump(400);
+     CHECK(label(lv_screen_active(),"L2CAP CoC ready")&&!panel_screen_content_safe());
+     const uint8_t record[]={1,0,3,0,1,2,3};CHECK(smart_coc_sim_receive(22,record,sizeof(record)));pump(400);
+     CHECK(label(lv_screen_active(),"RX 3 B / 1 frames")&&label(lv_screen_active(),"TX 3 B / 1 frames"));
+ }
  CHECK(open("ble_pair"));CHECK(!smart_gatt_active()&&bpa_count()==2);
  // Inspect the intended device rather than whichever duplicate button is
  // foremost. The second mock peripheral has no raw advertisement payload.

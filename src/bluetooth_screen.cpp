@@ -25,12 +25,14 @@ static lv_obj_t *val_tx_power;
 static lv_obj_t *val_scans;
 static lv_obj_t *val_scan_type;
 static lv_obj_t *val_connections;
-static lv_obj_t *pairing_cover,*pairing_message,*pairing_number,*pairing_time,*pairing_accept,*pairing_cancel;
+static lv_obj_t *pairing_cover,*pairing_message,*pairing_number,*pairing_details,*pairing_time,*pairing_accept,*pairing_cancel;
 static lv_timer_t* pairing_timer=nullptr;
 static uint32_t shown_generation=0,shown_number=0;
 static SmartGattState shown_state=SmartGattState::Idle;
 static SmartGattEnd shown_end=SmartGattEnd::None;
 static uint32_t shown_seconds=UINT32_MAX;
+static SmartGattDiagnostics shown_diag{};
+static bool shown_details=false;
 
 bool bluetooth_screen_pairing_visible(){
     return pairing_cover&&bluetooth_screen_is_active()&&!lv_obj_has_flag(pairing_cover,LV_OBJ_FLAG_HIDDEN);
@@ -41,7 +43,7 @@ bool bluetooth_screen_pairing_allowed(){
 }
 static void pairing_close(){
     smart_gatt_stop();shown_generation=shown_number=0;
-    shown_state=SmartGattState::Idle;shown_end=SmartGattEnd::None;shown_seconds=UINT32_MAX;
+    shown_state=SmartGattState::Idle;shown_end=SmartGattEnd::None;shown_seconds=UINT32_MAX;shown_diag={};shown_details=false;
     if(pairing_timer){lv_timer_delete(pairing_timer);pairing_timer=nullptr;}
     if(pairing_cover){
         auto* old=pairing_cover;
@@ -49,7 +51,7 @@ static void pairing_close(){
         // immediately. No pairing UI allocations persist between sessions.
         if(pairing_number)lv_label_set_text(pairing_number,"");
         lv_obj_add_flag(old,LV_OBJ_FLAG_HIDDEN);
-        pairing_cover=pairing_message=pairing_number=pairing_time=pairing_accept=pairing_cancel=nullptr;
+        pairing_cover=pairing_message=pairing_number=pairing_details=pairing_time=pairing_accept=pairing_cancel=nullptr;
         lv_obj_delete_async(old);
     }
 }
@@ -62,6 +64,11 @@ static const char* pairing_end_message(SmartGattEnd end){
         case SmartGattEnd::Busy:return "Bluetooth busy or unavailable";
         case SmartGattEnd::Driver:return "Bluetooth setup failed";
         case SmartGattEnd::ContextLost:return "Local approval cancelled";
+        case SmartGattEnd::Protocol:return "GATT protocol rejected";
+        case SmartGattEnd::TransportTimeout:return "Link transfer timed out";
+        case SmartGattEnd::IndicationFailed:return "GATT indication failed";
+        case SmartGattEnd::SubscriptionLost:return "GATT subscription lost";
+        case SmartGattEnd::CocFailed:return "CoC channel closed or failed";
         default:return "Setup stopped";
     }
 }
@@ -76,12 +83,21 @@ static void pairing_refresh(lv_timer_t*){
         case SmartGattState::Compare:message="Confirm only if the phone\nshows the same number";break;
         case SmartGattState::Confirming:message="Confirm on your phone";break;
         case SmartGattState::BondApproval:message="Secure existing bond\nAllow this test session?";break;
-        case SmartGattState::Ready:message="Secure test session ready\nCapabilities available";break;
+        case SmartGattState::Ready:
+            switch(s.diagnostics.transport.phase){
+                case smart_link::Phase::AwaitHello:message="Secure test session ready\nWaiting for Hello";break;
+                case smart_link::Phase::AwaitSelection:message="Capabilities negotiated\nSelect transport";break;
+                case smart_link::Phase::Active:message="GATT fallback ready\nEcho test only";break;
+                case smart_link::Phase::AwaitCoc:message="CoC selected\nWaiting for phone socket";break;
+                case smart_link::Phase::CocActive:message="L2CAP CoC ready\nEcho test only";break;
+            }
+            break;
         case SmartGattState::Stopping:message="Stopping Bluetooth setup...";break;
         case SmartGattState::Ended:message=pairing_end_message(s.end);break;
         default:message="Bluetooth setup unavailable";break;
     }
-    if(s.state!=shown_state||s.end!=shown_end||s.generation!=shown_generation||s.number!=shown_number){
+    if(s.state!=shown_state||s.end!=shown_end||s.generation!=shown_generation||s.number!=shown_number||
+       s.diagnostics.transport.phase!=shown_diag.transport.phase){
         lv_label_set_text(pairing_message,message);
         if(s.state==SmartGattState::Compare)lv_label_set_text_fmt(pairing_number,"%06lu",(unsigned long)s.number);
         else lv_label_set_text(pairing_number,"");
@@ -92,6 +108,22 @@ static void pairing_refresh(lv_timer_t*){
         lv_label_set_text(lv_obj_get_child(pairing_cancel,0),
             s.state==SmartGattState::Ended||s.state==SmartGattState::Idle?"Close":s.state==SmartGattState::Ready?"Stop":"Cancel");
     }
+    const auto& d=s.diagnostics;const auto& t=d.transport;const auto& old=shown_diag.transport;
+    const bool coc=t.selected==smart_link::Transport::Coc;
+    const auto& c=d.coc;const auto& oc=shown_diag.coc;
+    const bool details=s.state==SmartGattState::Ready||
+        ((s.state==SmartGattState::Stopping||s.state==SmartGattState::Ended)&&(t.frame_limit||d.rejected_writes||d.busy_writes));
+    if(details&&(details!=shown_details||t.selected!=old.selected||t.frame_limit!=old.frame_limit||t.rx_frames!=old.rx_frames||t.tx_frames!=old.tx_frames||
+       t.rx_bytes!=old.rx_bytes||t.tx_bytes!=old.tx_bytes||d.busy_writes!=shown_diag.busy_writes||d.rejected_writes!=shown_diag.rejected_writes||
+       c.rx_frames!=oc.rx_frames||c.tx_frames!=oc.tx_frames||c.rx_bytes!=oc.rx_bytes||c.tx_bytes!=oc.tx_bytes||c.stalls!=oc.stalls||c.denied!=oc.denied)){
+        if(coc)lv_label_set_text_fmt(pairing_details,"RX %lu B / %lu frames\nTX %lu B / %lu frames\nStalls %lu  Denied %lu",
+            (unsigned long)c.rx_bytes,(unsigned long)c.rx_frames,(unsigned long)c.tx_bytes,(unsigned long)c.tx_frames,
+            (unsigned long)c.stalls,(unsigned long)c.denied);
+        else lv_label_set_text_fmt(pairing_details,"RX %lu B / %lu frames\nTX %lu B / %lu frames\nBusy %lu  Rejected %lu",
+            (unsigned long)t.rx_bytes,(unsigned long)t.rx_frames,(unsigned long)t.tx_bytes,(unsigned long)t.tx_frames,
+            (unsigned long)d.busy_writes,(unsigned long)d.rejected_writes);
+    }else if(!details&&shown_details)lv_label_set_text(pairing_details,"");
+    shown_details=details;shown_diag=d;
     const auto seconds=(s.remaining_ms+999)/1000;
     if(shown_seconds!=seconds){
         shown_seconds=seconds;
@@ -124,8 +156,9 @@ static bool create_pairing_dialog(){
     auto* title=lv_label_create(pairing_cover);
     pairing_message=lv_label_create(pairing_cover);
     pairing_number=lv_label_create(pairing_cover);
+    pairing_details=lv_label_create(pairing_cover);
     pairing_time=lv_label_create(pairing_cover);
-    if(!title||!pairing_message||!pairing_number||!pairing_time){pairing_close();return false;}
+    if(!title||!pairing_message||!pairing_number||!pairing_details||!pairing_time){pairing_close();return false;}
     lv_label_set_text(title,"BLE Smart Link");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);lv_obj_align(title,LV_ALIGN_CENTER,0,-138);
     lv_obj_set_width(pairing_message,300);
@@ -134,6 +167,9 @@ static bool create_pairing_dialog(){
     lv_obj_align(pairing_message,LV_ALIGN_CENTER,0,-65);
     lv_obj_set_style_text_font(pairing_number,&lv_font_montserrat_36,0);
     lv_obj_align(pairing_number,LV_ALIGN_CENTER,0,0);
+    lv_obj_set_width(pairing_details,300);lv_obj_set_style_text_align(pairing_details,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_set_style_text_font(pairing_details,&lv_font_montserrat_14,0);
+    lv_label_set_text(pairing_details,"");lv_obj_align(pairing_details,LV_ALIGN_CENTER,0,0);
     lv_obj_align(pairing_time,LV_ALIGN_CENTER,0,48);
     pairing_accept=pairing_button(pairing_cover,"Confirm",140,-77,111,[](lv_event_t*){
         if(bluetooth_screen_pairing_allowed())smart_gatt_confirm(shown_generation,shown_number,true);
