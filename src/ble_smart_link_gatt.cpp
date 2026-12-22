@@ -433,7 +433,7 @@ bool start(SmartGattPurpose requested){
     if(!setup_gatt()){end(SmartGattEnd::Driver);return false;}
     // Optional CoC registration failure must not break the established GATT
     // fallback. Advertise the capability only if all CoC resources exist.
-    if(transport)transport->configure(smart_coc_register(coc_access_allowed),persistent());
+    if(transport)transport->configure(smart_coc_register(coc_access_allowed),persistent(),persistent());
     deadline=millis()+(persistent()?15000:discover_ms);accepting=true;
     if(!advertise()){end(SmartGattEnd::Driver);return false;}
     if(persistent())ble_smart_link_registration_done();
@@ -461,7 +461,7 @@ SmartGattSnapshot smart_gatt_snapshot(){
 }
 bool smart_gatt_capabilities(uint16_t h,uint8_t (&out)[smart_link::capability_bytes]){
     if(!access_allowed(h))return false;
-    smart_link::encode_capabilities(out,smart_link::local_capabilities(smart_coc_available(),true,persistent()));return true;
+    smart_link::encode_capabilities(out,smart_link::local_capabilities(smart_coc_available(),true,persistent(),persistent()));return true;
 }
 bool smart_gatt_confirm(uint32_t token,uint32_t code,bool accept){
     if(!context_valid||token!=generation||expired(millis(),deadline)||!current(handle)||
@@ -515,6 +515,10 @@ SmartLinkIo take_frame(smart_link::Frame& out){
 }
 }
 uint16_t smart_gatt_link_handle(uint32_t token){return persistent()&&persistent_open&&io_ready(token)?handle:no_handle;}
+bool smart_gatt_frame_pending(){
+    return transport&&persistent_open&&(transport->stats().phase==Phase::Active?
+        transport->rx_ready():smart_coc_has_frame());
+}
 bool smart_gatt_transfer_busy(){
     return transport&&persistent_open&&(transport->stats().phase==Phase::CocActive?
         smart_coc_transfer_busy():transport->activity());

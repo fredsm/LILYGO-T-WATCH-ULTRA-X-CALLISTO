@@ -6,6 +6,7 @@
 #include "ble_gatt_inspector.h"
 #include "ble_smart_link_gatt.h"
 #include "ble_smart_link_manager.h"
+#include "connectivity_manager.h"
 #include "bluetooth_screen.h"
 #include "wifi_manager.h"
 #include "wifi_creds.h"
@@ -413,6 +414,7 @@ void radio_control_tick(){
     bluetooth_manager_tick();
     ble_inspect_tick();
     smart_link_manager_tick(bluetooth_screen_pairing_allowed(),bluetooth_screen_setup_visible());
+    connectivity_manager_tick();
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);

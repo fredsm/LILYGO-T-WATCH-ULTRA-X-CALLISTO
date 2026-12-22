@@ -398,6 +398,66 @@ host recycling, actual connection interval, latency and current require
 hardware validation.
 
 
+
+## Stage 5A-5C: Connectivity Manager and phone service discovery
+
+The root `connectivity_manager` is above `wifi_manager` and
+`ble_smart_link_manager`. It owns gateway selection and generation-bound
+phone status requests, not radio startup, credentials, TLS or display
+lifecycle. No new environment or worker is introduced.
+
+- **5A - Gateway selection:** pure, request-scope-specific policy. Internet
+  Access remains authoritative and independent of Wi-Fi/Bluetooth modes.
+  Prefer an already connected, permitted Wi-Fi station. With no station,
+  consider an authenticated, enabled Smart Link and a fresh phone status.
+  LAN-only tools stay on the watch's local Wi-Fi subnet even when Internet
+  Access is off. Suspension, exclusive sessions, jobs and switching block
+  new admission. Choosing a route does not start a radio, evict an owner,
+  connect to a saved network or grant a destination. Existing Wi-Fi callers
+  retain their temporary lease and certificate/destination checks.
+- **5B - Capability negotiation:** optional additive `GatewayServices` bit
+  5, requiring DuplexRecords and ServiceSessions and a frame limit of at
+  least 12. Older Stage 4 phones remain linked without receiving Stage 5
+  records. CoC and GATT share the exact same application envelope. The
+  phone reports coarse default-network presence, validated Internet,
+  Wi-Fi/cellular and metered status, and a separate service capability
+  mask. TCP relay, location and computation offerings are distinct;
+  capability advertisement is not a user permission or service grant.
+- **5C - Request lifecycle:** one bounded status exchange, starting with ID
+  2 after the Stage 4 probe. Generation changes invalidate all prior
+  capabilities, status and correlation IDs. Deadline 10 seconds including
+  waiting for local enqueue; no ambiguous retransmission or automatic
+  polling. An explicit refresh may start a later request. After a valid
+  reply the phone may publish coalesced updates (no unsolicited service
+  invocation or capability broadening). A status older than 120 seconds is
+  unknown, not evidence of a gateway. No network packet, credential,
+  request URL or user location is exchanged by this batch.
+
+A phone offering a TCP relay with validated Internet is a **candidate**:
+the current selector reports PhoneRelayPending (not usable) until the relay
+adapter exists. A Wi-Fi route indicates an associated station, not verified
+Internet reachability. The current Android status fixture explicitly offers
+no relay, location or compute service.
+
+The Smart Link menu displays both phone network status and Internet gateway
+selection; Wi-Fi Network Diagnostics displays the same gateway selection. It reports a missing relay rather than claiming Internet access
+through Bluetooth. Opening the menu requests a stale snapshot if possible.
+
+Remaining staged development (subject to review):
+- **5D:** bounded watch-originated TCP byte-stream relay, flow control,
+  session/error/cancellation handling and explicit destination admission.
+  No remote socket listener, arbitrary inbound command, or phone-side LAN
+  proxy in the initial relay.
+- **5E:** Android native companion/gateway lifecycle and permission model,
+  including authenticated GATT/secure CoC reconnection, default network
+  changes and background ownership. Run hardware tests on the real watch.
+- **5F:** verified watch-owned TLS over the relay and migrate an initial
+  bounded HTTPS client, then other tools incrementally. A phone gateway
+  must not bypass TLS chain/hostname checks, Vault or Internet Access.
+  Phone location and offload services require their own grants and typed
+  requests; no automatic location sharing or compute invocation.
+
+
 ## BLE Audit: signatures and monitoring
 
 * Open Signatures / Monitor, add rules, select individual rules or ALL/NONE, and tap MONITOR. A named discovery can prefill a rule using Save as signature.

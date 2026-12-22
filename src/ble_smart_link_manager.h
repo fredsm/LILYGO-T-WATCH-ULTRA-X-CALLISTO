@@ -21,6 +21,7 @@ struct SmartLinkStatus {
     uint32_t generation=0,attempts=0,reconnects=0,retry_ms=0;
     smart_link::Transport transport=smart_link::Transport::None;
     BleInterval interval=BleInterval::Unknown;
+    uint16_t features=0,frame_limit=0;
 };
 bool smart_link_manager_enabled();
 bool smart_link_manager_set_enabled(bool enabled);
@@ -35,6 +36,7 @@ const char* smart_link_state_name(SmartLinkState state);
 // Transport-level helpers remain private to the adapter/diagnostic paths.
 uint32_t smart_link_manager_session();
 bool smart_link_manager_can_send(uint32_t session);
+bool smart_link_manager_frame_pending(uint32_t session); // hint only; receive revalidates
 bool smart_link_manager_send(uint32_t session,const uint8_t* data,size_t size);
 bool smart_link_manager_receive(uint32_t session,smart_link::Frame& out);
 

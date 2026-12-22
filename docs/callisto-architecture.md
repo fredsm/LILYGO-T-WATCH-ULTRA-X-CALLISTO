@@ -11,7 +11,7 @@ LILYGO T-Watch Ultra, ESP32-S3, Arduino/PlatformIO, LVGL, FAT microSD, PSRAM, SX
 | UI and display | main.cpp, qspi_display.cpp, screen_owner, task_policy.h | LVGL single owner, gesture/navigation, display transfers |
 | Tool lifecycle | tool_policy, task_manager, layout_manager | Root tool identity, enablement, stop hooks and layout |
 | Power | power_manager.cpp, cpu_governor.h | CPU preference, sleep/wake, cooperative drain |
-| Radio and network | radio_manager, radio_control, network_access | Admission, leases, coexistence, Internet policy |
+| Radio and network | connectivity_manager, radio_manager, radio_control, network_access | Gateway selection, admission, leases, coexistence, Internet policy |
 | Memory | memory_manager.h | PSRAM ownership counters, peak/failures, stack headroom |
 | Storage | storage_manager.h/.cpp, sd_manager, usb_sd | FAT lifecycle, bounded queue, leases, raw USB export |
 | Maps | map_screen, map_source_loader, map_tile_loader, map_pmtiles_provider | Viewport, source coordination, local/remote tiles, indexes |

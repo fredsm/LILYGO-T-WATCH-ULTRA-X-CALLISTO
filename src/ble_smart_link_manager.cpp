@@ -34,7 +34,7 @@ void reset_session(){
     if(power_token)ble_link_detach(power_token);
     power_token=probe_generation=probe_at=last_rx=last_tx=0;
     probe_sent=online=false;status.generation=0;status.transport=smart_link::Transport::None;
-    status.interval=BleInterval::Unknown;
+    status.interval=BleInterval::Unknown;status.features=status.frame_limit=0;
 }
 void backoff(uint32_t delay){
     retry_pending=true;retry_at=millis()+delay;
@@ -164,6 +164,7 @@ uint32_t smart_link_manager_session(){
     return online&&smart_gatt_persistent()&&smart_link_manager_enabled()&&
         smart_gatt_link_handle(probe_generation)!=0xffff?probe_generation:0;
 }
+bool smart_link_manager_frame_pending(uint32_t token){return online&&token&&token==probe_generation&&smart_gatt_frame_pending();}
 bool smart_link_manager_can_send(uint32_t token){return token&&token==smart_link_manager_session()&&smart_link_can_send(token);}
 bool smart_link_manager_send(uint32_t token,const uint8_t* data,size_t size){
     const bool ok=token&&token==smart_link_manager_session()&&smart_link_send(token,data,size)==SmartLinkIo::Accepted;
@@ -218,6 +219,7 @@ void smart_link_manager_tick(bool allow_setup,bool setup_visible){
             }
             status.state=SmartLinkState::Online;status.generation=s.generation;
             status.transport=s.diagnostics.transport.selected;
+            status.features=s.diagnostics.transport.features;status.frame_limit=s.diagnostics.transport.frame_limit;
             if(!ble_link_matches(power_token))power_token=ble_link_attach(h);
             const bool coc=status.transport==smart_link::Transport::Coc;
             const auto rx=coc?s.diagnostics.coc.rx_bytes:s.diagnostics.transport.rx_bytes;

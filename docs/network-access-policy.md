@@ -90,3 +90,21 @@ switch/navigation, persistence, classification and metadata ring. It does not
 send actual network packets. Validate the ESP32 firmware's linked wrapper on a
 physical watch using a local server and a public destination (TCP, UDP/DNS,
 IPv6 if available), including switching Off while a connection is active.
+
+
+## BLE Connectivity Manager (Stage 5A-C)
+
+Internet Access governs both candidate gateways. A trusted phone's BLE link
+and successfully reported mobile Internet neither grant network access nor
+show a usable Internet relay. The Connectivity Manager selects a permitted
+connected station first, or a candidate phone relay if its fresh capabilities
+and network report support it; LAN access is not delegated to the phone.
+Local phone status metadata uses the authenticated BLE session even with
+Internet Off and does not open an IP socket. No application data or URL is
+forwarded in this checkpoint.
+
+Future relay requests must check Internet Access at admission and throughout
+the request, validate the destination, use watch-owned verified TLS, and
+honor existing tool and Vault grants. A trusted phone alone does not replace
+the remote destination's verified identity. Existing lwIP egress enforcement
+and Wi-Fi clients remain unchanged.

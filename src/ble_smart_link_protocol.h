@@ -13,9 +13,9 @@ constexpr uint8_t uuid_tail[]={0xe4,0xa7,0xfa,0xd3,0x42,0x57,0x8c,0xe1,
                                0x42,0xa9,0x53,0xa6,0x76,0xc5,0xb2};
 constexpr size_t capability_bytes=12;
 enum Feature:uint16_t {
-    SecurePairing=1u<<0, GattFallback=1u<<1, L2capCoc=1u<<2, DuplexRecords=1u<<3, ServiceSessions=1u<<4
+    SecurePairing=1u<<0, GattFallback=1u<<1, L2capCoc=1u<<2, DuplexRecords=1u<<3, ServiceSessions=1u<<4, GatewayServices=1u<<5
 };
-constexpr uint16_t known_features=SecurePairing|GattFallback|L2capCoc|DuplexRecords|ServiceSessions;
+constexpr uint16_t known_features=SecurePairing|GattFallback|L2capCoc|DuplexRecords|ServiceSessions|GatewayServices;
 // Fixed baseline ATT values: no MTU negotiation required for fallback.
 constexpr size_t value_bytes=20,fragment_header_bytes=6,fragment_payload_bytes=value_bytes-fragment_header_bytes;
 constexpr uint16_t max_frame_bytes=256;
@@ -37,7 +37,7 @@ struct Capabilities {
     uint8_t protocol_major=major,protocol_minor=minor;
     uint16_t features=SecurePairing,max_frame=0,psm=0;
 };
-inline Capabilities local_capabilities(bool coc=false,bool duplex=false,bool services=false){return {major,minor,uint16_t(SecurePairing|GattFallback|(coc?L2capCoc:0)|(duplex?DuplexRecords:0)|(services?ServiceSessions:0)),max_frame_bytes,uint16_t(coc?coc_psm:0)};}
+inline Capabilities local_capabilities(bool coc=false,bool duplex=false,bool services=false,bool gateway=false){return {major,minor,uint16_t(SecurePairing|GattFallback|(coc?L2capCoc:0)|(duplex?DuplexRecords:0)|(services?ServiceSessions:0)|(gateway&&services&&duplex?GatewayServices:0)),max_frame_bytes,uint16_t(coc?coc_psm:0)};}
 inline uint16_t le16(const uint8_t* p){return uint16_t(p[0])|(uint16_t(p[1])<<8);}
 inline void put16(uint8_t* p,uint16_t v){p[0]=uint8_t(v);p[1]=uint8_t(v>>8);}
 inline void encode_capabilities(uint8_t (&out)[capability_bytes],const Capabilities& c={}){
@@ -48,7 +48,8 @@ inline bool decode_capabilities(const uint8_t* p,size_t n,Capabilities& out){
     if(!p||n!=capability_bytes||p[0]!=major||p[2]!=capability_bytes||p[3]||le16(p+10))return false;
     const uint16_t flags=le16(p+4),frame=le16(p+6),psm=le16(p+8);
     if(!(flags&SecurePairing)||((flags&(GattFallback|L2capCoc))!=0)!=(frame!=0)||
-       ((flags&L2capCoc)!=0)!=(psm!=0))return false;
+       ((flags&L2capCoc)!=0)!=(psm!=0)||
+       ((flags&GatewayServices)&&((flags&(DuplexRecords|ServiceSessions))!=(DuplexRecords|ServiceSessions))))return false;
     out={p[0],p[1],flags,frame,psm};return true;
 }
 // Control envelope. Stage 2 accepts only Hello and SelectTransport requests.

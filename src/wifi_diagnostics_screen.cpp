@@ -2,6 +2,7 @@
 #include "radio_manager.h"
 #include "wifi_diagnostics_screen.h"
 #include "wifi_manager.h"
+#include "connectivity_manager.h"
 #include "tool_policy.h"
 #include "wifi_audit_screen.h"
 #include "tools_screen.h"
@@ -10,7 +11,7 @@
 #include <esp_wifi.h>
 #include <esp_bt.h>
 
-static lv_obj_t *wifi_screen_root,*status_label;
+static lv_obj_t *wifi_screen_root,*status_label,*gateway_label;
 static lv_obj_t *val_mode,*val_mac,*val_channel,*val_ssid,*val_ip,*val_rssi,*val_tx_power;
 
 static const char *mode_name(wifi_mode_t m)
@@ -36,6 +37,7 @@ static void update_status()
     }else if(radio_session_active()!=RadioSession::None){
         lv_label_set_text(status_label,radio_session_active()==RadioSession::Survey?"Wireless survey active":"ESP-NOW active");
     }else lv_label_set_text(status_label, radio_is_on() ? "Radio: ON" : "Radio: OFF");
+    if(gateway_label)lv_label_set_text_fmt(gateway_label,"Gateway: %s",connectivity_route_name(connectivity_manager_status().internet));
 }
 
 // Build one label-on-the-left / value-on-the-right row inside the data
@@ -162,6 +164,11 @@ void wifi_diagnostics_screen_create()
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 76);
+    gateway_label=lv_label_create(wifi_screen_root);
+    lv_obj_set_width(gateway_label,320);lv_label_set_long_mode(gateway_label,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(gateway_label,&lv_font_montserrat_14,0);
+    lv_obj_set_style_text_align(gateway_label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(gateway_label,LV_ALIGN_TOP_MID,0,105);
     update_status();
 
     // Data panel — same dimensions and 7 rows as the LoRa screen so the

@@ -5,12 +5,15 @@
 #include "bluetooth_manager.h"
 #include "ble_smart_link_gatt.h"
 #include "ble_smart_link_manager.h"
+#include "connectivity_manager.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
 #include "webpanel.h"
 
 #include <LilyGoLib.h>
 #include <esp_bt.h>
+#include <cstdio>
+#include <cstring>
 
 
 // Core Bluetooth radio screen shared by Tools and the radio navigation stack.
@@ -98,7 +101,10 @@ static void manager_refresh(const char* notice=nullptr){
     }
     lv_label_set_text(pairing_message,menu_trust==SmartLinkTrust::Trusted?"Trusted phone enrolled":
         menu_trust==SmartLinkTrust::Empty?"No trusted phone":"Trust storage unavailable");
-    shown_link_state=smart_link_manager_status().state;
+    const auto link=smart_link_manager_status();
+    shown_link_state=link.state;
+    if(menu_trust==SmartLinkTrust::Trusted&&link.state==SmartLinkState::Online)
+        lv_label_set_text_fmt(pairing_message,"Phone connected (%s)",link.transport==smart_link::Transport::Coc?"CoC":"GATT");
     lv_label_set_text(pairing_details,notice?notice:
         menu_trust==SmartLinkTrust::Trusted?smart_link_state_name(smart_link_manager_status().state):
         menu_trust==SmartLinkTrust::Empty?"Enroll one Android phone":"Retry Forget to clear trust");
@@ -130,7 +136,12 @@ static void pairing_refresh(lv_timer_t*){
             }
             // Preserve notices and show the countdown without rereading flash.
             if(s.retry_ms&&s.state==SmartLinkState::Backoff)lv_label_set_text_fmt(pairing_details,"Retry in %lu s",(unsigned long)((s.retry_ms+999)/1000));
-            else if(s.state==SmartLinkState::Online)lv_label_set_text(pairing_details,ble_interval_name(s.interval));
+            else if(s.state==SmartLinkState::Online){
+                const auto connectivity=connectivity_manager_status();
+                char detail[120];snprintf(detail,sizeof(detail),"%s | %s\n%s",ble_interval_name(s.interval),
+                    connectivity_phone_name(connectivity),connectivity_route_name(connectivity.internet));
+                if(strcmp(lv_label_get_text(pairing_details),detail))lv_label_set_text(pairing_details,detail);
+            }
         }
         return;
     }
@@ -213,6 +224,7 @@ static void pairing_start(lv_event_t*){
 static void manager_start(lv_event_t*){
     if(pin_lock_active()||power_screen_off()||power_screen_locked()||power_shutting_down()||webpanel_is_running())return;
     if(pairing_cover||!create_pairing_dialog(true))return;
+    if(!connectivity_manager_status().phone_fresh)connectivity_manager_refresh_phone();
     manager_refresh();
 }
 static bool create_pairing_dialog(bool manager){

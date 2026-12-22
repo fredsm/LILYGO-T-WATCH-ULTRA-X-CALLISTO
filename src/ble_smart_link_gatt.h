@@ -45,6 +45,8 @@ bool smart_gatt_connected();
 bool smart_gatt_persistent();
 uint16_t smart_gatt_link_handle(uint32_t generation);
 bool smart_gatt_transfer_busy();
+// UI-only cheap slot hint; does not authorize reading or expose data.
+bool smart_gatt_frame_pending();
 // Same access gate used by the real GATT capability reader and simulator.
 bool smart_gatt_capabilities(uint16_t handle,uint8_t (&out)[smart_link::capability_bytes]);
 enum class SmartGattWrite:uint8_t { Accepted, Unauthorized, NotReady, Invalid, Busy };

@@ -3,6 +3,7 @@
 #include "../../src/ble_gatt_inspector.h"
 #include "../../src/ble_smart_link_gatt.h"
 #include "../../src/ble_smart_link_manager.h"
+#include "../../src/connectivity_manager.h"
 #include "../../src/ble_link_power.h"
 #include "../../src/mouse_hid.h"
 #include "hardware.hpp"
@@ -18,6 +19,10 @@
 static uint32_t ticks=0;
 extern "C" uint32_t lv_tick_get(){return ticks;}
 bool wifi_beacon_active(){return false;}
+static bool internet_policy=false,wifi_connected_fixture=false;
+bool network_access_enabled(){return internet_policy;}
+bool wifi_manager_connected(){return wifi_connected_fixture;}
+bool wifi_manager_powered(){return wifi_connected_fixture;}
 bool radio_control_driver_busy(){return false;}
 bool tool_policy_enabled(const char*){return true;}
 int status_cache_battery_percent(){return 75;}
@@ -279,13 +284,13 @@ int main(){
         smart_gatt_sim_subscribe(phone,Channel::Control,true);
         smart_gatt_sim_subscribe(phone,Channel::Data,true);
     };
-    auto make_hello=[&](uint16_t limit,bool duplex=false,bool services=false){
-        auto local=local_capabilities(false,duplex,services);local.max_frame=limit;
+    auto make_hello=[&](uint16_t limit,bool duplex=false,bool services=false,bool gateway=false){
+        auto local=local_capabilities(false,duplex,services,gateway);local.max_frame=limit;
         encode_capabilities(client_caps,local);
         return encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
     };
-    auto negotiate=[&](uint16_t limit,bool duplex=false,bool services=false){
-        subscribe_both();const auto len=make_hello(limit,duplex,services);
+    auto negotiate=[&](uint16_t limit,bool duplex=false,bool services=false,bool gateway=false){
+        subscribe_both();const auto len=make_hello(limit,duplex,services,gateway);
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,len)!=W::Accepted)return false;
         smart_gatt_tick(true);
         if(!smart_gatt_sim_indication(output)||output.channel!=Channel::Control||
@@ -406,8 +411,8 @@ int main(){
 
     // Stage 3A-C: GATT negotiates a single secure CoC on the *same* handle.
     // The host confirmation, not the UI tick or a write response, gates open.
-    auto select_coc=[&](uint16_t limit,bool duplex=false,bool services=false){
-        subscribe_both();auto cap=local_capabilities(true,duplex,services);cap.max_frame=limit;
+    auto select_coc=[&](uint16_t limit,bool duplex=false,bool services=false,bool gateway=false){
+        subscribe_both();auto cap=local_capabilities(true,duplex,services,gateway);cap.max_frame=limit;
         encode_capabilities(client_caps,cap);
         const auto hello_n=encode_control(hello_msg,Opcode::Hello,1,client_caps,sizeof(client_caps));
         if(smart_gatt_sim_write(phone,Channel::Control,hello_msg,hello_n)!=W::Accepted)return false;
@@ -763,6 +768,127 @@ int main(){
     CHECK(!smart_link_manager_session());ble_host_sim_fail(false,false,false);
     ticks+=1001;manager_tick();CHECK(!smart_gatt_active()&&!ble_smart_link_owned());
     smart_link_manager_sim_fail_storage(false,false);
+    CHECK(smart_link_manager_forget()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
+
+    // Stage 5A-C: pure root selection, explicit phone capability exchange,
+    // strict request lifecycle, and real stage-4 transport integration.
+    using Gateway=ConnectivityGateway;using Scope=ConnectivityScope;using Ready=ConnectivityReadiness;
+    using PGKind=phone_gateway::Kind;using PGState=phone_gateway::State;
+    ConnectivityInputs inputs{};
+    inputs.wifi_allowed=inputs.wifi_connected=true;
+    CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::InternetDisabled);
+    CHECK(connectivity_select(Scope::LocalNetwork,inputs).gateway==Gateway::Wifi);
+    inputs.internet=true;CHECK(connectivity_select(Scope::Internet,inputs).usable());
+    inputs.suspended=true;CHECK(!connectivity_select(Scope::Internet,inputs).usable());inputs.suspended=false;
+    inputs.busy=true;CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::Busy);inputs.busy=false;
+    inputs.wifi_allowed=false;inputs.ble_allowed=inputs.phone_enabled=true;
+    CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::WaitingForPhone);
+    inputs.phone_generation=7;inputs.phone_fresh=true;inputs.phone_state=PGState::Ready;
+    inputs.phone={phone_gateway::TcpRelay,uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Cellular)};
+    auto candidate=connectivity_select(Scope::Internet,inputs);
+    CHECK(candidate.gateway==Gateway::BlePhone&&candidate.readiness==Ready::PhoneRelayPending&&!candidate.usable());
+    CHECK(connectivity_select(Scope::LocalNetwork,inputs).gateway==Gateway::None);
+    inputs.wifi_allowed=true;CHECK(connectivity_select(Scope::Internet,inputs).gateway==Gateway::Wifi);
+    inputs.wifi_connected=false;inputs.internet=false;CHECK(connectivity_select(Scope::Internet,inputs).readiness==Ready::InternetDisabled);
+    // Record codec and pure request state machine. Service offers are not
+    // permission grants and no event may widen a previously reported set.
+    phone_gateway::SnapshotExchange exchange;
+    uint8_t msg[max_frame_bytes]{},body[]={0,0,0,uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Cellular)};
+    auto pack=[&](PGKind kind,uint16_t id,const uint8_t* bytes,size_t len){
+        return phone_gateway::encode(msg,sizeof(msg),kind,phone_gateway::control_service,phone_gateway::snapshot_operation,id,bytes,len);
+    };
+    phone_gateway::Header ph{};
+    exchange.begin(1,true,UINT32_MAX-500);
+    CHECK(exchange.state()==PGState::Queued&&exchange.request(msg,sizeof(msg))==8&&phone_gateway::decode(msg,8,ph)&&ph.id==2);
+    CHECK(!exchange.refresh(0)&&!phone_gateway::decode(msg,7,ph));
+    exchange.sent();exchange.tick(10000);CHECK(exchange.state()==PGState::TimedOut&&!exchange.fresh(10000));
+    auto n=pack(PGKind::Reply,2,body,sizeof(body));exchange.receive(msg,n,10001);CHECK(exchange.state()==PGState::TimedOut);
+    CHECK(exchange.refresh(10002)&&exchange.request(msg,sizeof(msg))==8&&phone_gateway::decode(msg,8,ph)&&ph.id==3);
+    exchange.sent();n=pack(PGKind::Reply,2,body,sizeof(body));exchange.receive(msg,n,10003);CHECK(exchange.state()==PGState::Awaiting);
+    n=pack(PGKind::Reply,3,body,sizeof(body));exchange.receive(msg,n,10004);CHECK(exchange.fresh(10004));
+    CHECK(!exchange.fresh(10004+phone_gateway::status_fresh_ms));
+    body[1]=phone_gateway::TcpRelay;n=pack(PGKind::Update,0,body,sizeof(body));exchange.receive(msg,n,10005);CHECK(exchange.state()==PGState::ProtocolError);
+    exchange.begin(2,true,0);exchange.sent();body[1]=0;body[3]=phone_gateway::Validated;
+    n=pack(PGKind::Reply,2,body,sizeof(body));exchange.receive(msg,n,1);CHECK(exchange.state()==PGState::ProtocolError);
+    exchange.begin(3,true,0);exchange.sent();uint8_t denied[]={uint8_t(phone_gateway::Result::Denied)};
+    n=pack(PGKind::Reply,2,denied,sizeof(denied));exchange.receive(msg,n,1);CHECK(exchange.state()==PGState::Denied);
+    exchange.begin(4,false,0);CHECK(!exchange.request(msg,sizeof(msg))&&!exchange.refresh(1));
+    exchange.begin(5,true,0);body[3]=phone_gateway::Present;
+    n=pack(PGKind::Update,0,body,sizeof(body));exchange.receive(msg,n,1);
+    CHECK(exchange.state()==PGState::Queued&&!exchange.fresh(1));
+    exchange.tick(phone_gateway::request_timeout_ms);
+    CHECK(exchange.state()==PGState::TimedOut&&!exchange.request(msg,sizeof(msg)));
+    // The feature cannot be requested independently of the trusted duplex session.
+    auto invalid_cap=local_capabilities();invalid_cap.features|=GatewayServices;
+    encode_capabilities(client_caps,invalid_cap);CHECK(!decode_capabilities(client_caps,sizeof(client_caps),decoded));
+
+    CHECK(enrollment_prompt()&&smart_gatt_confirm(smart_gatt_snapshot().generation,0,true));
+    CHECK(smart_link_manager_set_enabled(true));
+    auto gateway_tick=[&](){manager_tick();connectivity_manager_tick();};
+    CHECK(connectivity_manager_status().internet.readiness==Ready::InternetDisabled);
+    internet_policy=true;
+    gateway_tick();CHECK(smart_gatt_persistent()&&connectivity_manager_status().internet.readiness==Ready::WaitingForPhone);
+    smart_gatt_sim_connect(phone);gateway_tick();smart_gatt_sim_security(true,true,true);gateway_tick();
+    CHECK(negotiate(64,true,true,true));
+    gateway_tick();gateway_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==1);smart_gatt_sim_ack(phone,Channel::Data);gateway_tick();
+    pn=encode_fragment(probe_reply,1,0,sizeof(session_reply),session_reply);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,probe_reply,pn)==W::Accepted);gateway_tick();gateway_tick();
+    CHECK(smart_link_manager_session()&&(smart_link_manager_status().features&GatewayServices));
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==2&&
+        phone_gateway::decode(output.bytes+fragment_header_bytes,output.length-fragment_header_bytes,ph)&&ph.id==2&&ph.kind==PGKind::Request);
+    smart_gatt_sim_ack(phone,Channel::Data);gateway_tick();
+    body[1]=0;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Cellular);
+    n=pack(PGKind::Reply,2,body,sizeof(body));
+    uint8_t gateway_fragment[value_bytes]{};
+    auto frag_n=encode_fragment(gateway_fragment,2,0,uint16_t(n),msg);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
+    auto cs=connectivity_manager_status();
+    CHECK(cs.phone_fresh&&cs.phone_generation&&cs.phone.network==body[3]&&cs.internet.readiness==Ready::PhoneRelayUnavailable&&!cs.internet.usable());
+    const auto previous_phone_generation=cs.phone_generation;
+    internet_policy=false;CHECK(connectivity_manager_status().internet.readiness==Ready::InternetDisabled);
+    internet_policy=true;
+    // An event updates network state but cannot widen a service offer.
+    body[3]=0;n=pack(PGKind::Update,0,body,sizeof(body));
+    frag_n=encode_fragment(gateway_fragment,3,0,uint16_t(n),msg);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
+    CHECK(connectivity_manager_status().internet.readiness==Ready::PhoneNoInternet);
+    CHECK(connectivity_manager_refresh_phone());gateway_tick();gateway_tick();
+    CHECK(smart_gatt_sim_indication(output)&&le16(output.bytes)==3&&phone_gateway::decode(output.bytes+fragment_header_bytes,output.length-fragment_header_bytes,ph)&&ph.id==3);
+    smart_gatt_sim_ack(phone,Channel::Data);gateway_tick();
+    body[1]=phone_gateway::TcpRelay;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated);
+    n=pack(PGKind::Reply,3,body,sizeof(body));frag_n=encode_fragment(gateway_fragment,4,0,uint16_t(n),msg);
+    CHECK(smart_gatt_sim_write(phone,Channel::Data,gateway_fragment,frag_n)==W::Accepted);gateway_tick();
+    cs=connectivity_manager_status();CHECK(cs.internet.gateway==Gateway::BlePhone&&cs.internet.readiness==Ready::PhoneRelayPending&&!cs.internet.usable());
+    // Disconnect and re-negotiate CoC. No prior service state survives.
+    CHECK(smart_link_manager_yield());gateway_tick();CHECK(!connectivity_manager_status().phone_generation);
+    ticks+=20001;gateway_tick();CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);gateway_tick();smart_gatt_sim_security(true,true,true);gateway_tick();
+    CHECK(select_coc(64,true,true,true));smart_gatt_sim_ack(phone,Channel::Control);CHECK(smart_coc_sim_connect(phone));gateway_tick();gateway_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==8&&le16(returned)==1);
+    CHECK(smart_coc_sim_receive(phone,coc_reply,sizeof(coc_reply)));gateway_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&le16(returned)==2&&
+        phone_gateway::decode(returned+4,result_len-4,ph)&&ph.kind==PGKind::Request&&ph.id==2);
+    cs=connectivity_manager_status();CHECK(cs.phone_generation!=previous_phone_generation&&!cs.phone_fresh);
+    body[1]=0;body[3]=uint8_t(phone_gateway::Present|phone_gateway::Internet|phone_gateway::Validated|phone_gateway::Wifi);
+    n=pack(PGKind::Reply,2,body,sizeof(body));uint8_t service_record[max_frame_bytes+4]{};
+    put16(service_record,2);put16(service_record+2,uint16_t(n));memcpy(service_record+4,msg,n);
+    CHECK(smart_coc_sim_receive(phone,service_record,n+4));gateway_tick();
+    cs=connectivity_manager_status();CHECK(cs.phone_fresh&&cs.phone.network==body[3]&&!cs.internet.usable());
+    ticks+=phone_gateway::status_fresh_ms;gateway_tick();CHECK(!connectivity_manager_status().phone_fresh&&smart_gatt_persistent());
+    // A legacy persistent peer that does not echo the new feature stays
+    // online and receives no gateway request, so its Stage 4 app is intact.
+    CHECK(smart_link_manager_yield());ticks+=20001;gateway_tick();CHECK(smart_gatt_persistent());
+    smart_gatt_sim_connect(phone);gateway_tick();smart_gatt_sim_security(true,true,true);gateway_tick();
+    CHECK(select_coc(64,true,true,false));smart_gatt_sim_ack(phone,Channel::Control);CHECK(smart_coc_sim_connect(phone));gateway_tick();gateway_tick();
+    CHECK(smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&result_len==8&&le16(returned)==1);
+    CHECK(smart_coc_sim_receive(phone,coc_reply,sizeof(coc_reply)));gateway_tick();
+    cs=connectivity_manager_status();CHECK(cs.phone_generation&&cs.phone_state==PGState::Unsupported&&!cs.phone_fresh);
+    CHECK(!connectivity_manager_refresh_phone()&&!smart_coc_sim_take_tx(returned,sizeof(returned),result_len)&&smart_gatt_persistent());
+    radio_set_mode_policy(K::Bluetooth,M::Off);gateway_tick();CHECK(!connectivity_manager_status().phone_generation&&!smart_gatt_active());
+    wifi_connected_fixture=true;CHECK(connectivity_manager_status().internet.gateway==Gateway::Wifi);
+    internet_policy=false;CHECK(!connectivity_manager_status().internet.usable()&&connectivity_manager_status().local.usable());
+    wifi_connected_fixture=false;radio_set_mode_policy(K::Bluetooth,M::Auto);
     CHECK(smart_link_manager_forget()&&!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     return 0;
 }

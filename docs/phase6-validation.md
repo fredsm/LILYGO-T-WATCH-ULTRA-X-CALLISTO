@@ -286,3 +286,26 @@ Android handset:
   and competing scan; check five-second quiet period and peer refusal.
   Measure battery current, heap and longest startup/reconnect time across
   repeated cycles. The pinned SDK still lacks BLE controller sleep.
+
+
+## Connectivity Manager Stage 5A-5C
+
+- Run the simulator BLE manager target with legacy Stage 4 phones, GATT
+  and CoC gateway-capable peers, and the pure route and request fixtures.
+  A phone offer is not a usable gateway in this checkpoint.
+- With Internet Off, verify local Wi-Fi remains eligible while Internet
+  selection is denied. With Internet On, confirm existing connected Wi-Fi
+  is preferred without forcing radio transitions or overriding owners.
+- Pair the Android test client with GatewayServices; verify both transports
+  carry the same query and correlated reply. Confirm cellular/Wi-Fi and
+  no-network reports, permission denial, stale status after 120 seconds,
+  and explicit refresh. No URLs, credentials, network identifiers or
+  location should be retained or transmitted.
+- Disconnect/reconnect, revoke trust, Bluetooth Off, radio job/session,
+  suspension and malformed or delayed replies must never expose old
+  capability or gateway status. A legacy Stage 4 phone remains connected
+  without receiving gateway records.
+- On hardware, verify status-only operation does not increase radio
+  duty cycle through periodic polling, and existing Wi-Fi tools continue
+  using their previous destination and TLS protections. The Android helper
+  is source only, and Internet forwarding is not yet testable.

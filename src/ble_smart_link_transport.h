@@ -17,7 +17,7 @@ struct Packet {Channel channel=Channel::Control;uint8_t length=0,bytes[value_byt
 // dispatch or dynamic queues. Each indication must be confirmed.
 class GattTransport {
 public:
-    void configure(bool coc,bool services=false){local_=local_capabilities(coc,true,services);}
+    void configure(bool coc,bool services=false,bool gateway=false){local_=local_capabilities(coc,true,services,gateway);}
     const TransportStats& stats()const{return stats_;}
     bool busy()const{return pending_!=Pending::None;}
     bool activity()const{return busy()||received_!=0;}

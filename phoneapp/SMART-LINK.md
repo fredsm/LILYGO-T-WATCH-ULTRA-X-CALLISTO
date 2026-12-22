@@ -378,3 +378,78 @@ released Android companion or VPN. Stage 5 defines actual gateway/service
 requests. The phone app must eventually own robust background reconnection
 and OS lifecycle handling; do not treat an authenticated BLE session alone as
 proof of mobile Internet availability.
+
+
+## Gateway service discovery and network status (5A-5C)
+
+Optional GATT Hello feature **GatewayServices** (bit 5, 0x0020) requires
+DuplexRecords and ServiceSessions, and a negotiated record payload limit
+of at least 12 bytes. The Stage 4 readiness probe is unchanged. The
+following records use the existing independently increasing transport record
+IDs over either GATT fragments or CoC stream framing. Legacy Stage 4 clients
+do not echo bit 5 and receive no new requests.
+
+### Application envelope (version 1)
+
+| Offset | Length | Value |
+|---|---:|---|
+| 0 | 1 | version 1 |
+| 1 | 1 | kind: 0x10 request, 0x11 reply, 0x12 update |
+| 2 | 1 | service 1: gateway control |
+| 3 | 1 | operation 1: capability/network snapshot |
+| 4 | 2 | request ID, LE16; nonzero for request/reply, zero for update |
+| 6 | 2 | payload size, LE16 |
+| 8 | variable | exact payload, no trailing bytes |
+
+Only the watch initiates requests. The phone returns the same service,
+operation and request ID. IDs start at 2 (ID 1 is reserved for the probe)
+and never wrap within a BLE generation. An empty status request is:
+
+```
+01 10 01 01 02 00 00 00
+```
+
+A successful reply/update body is four bytes: result 0, service bitmask
+LE16, network flags byte. The service bitmask is bit 0 TCP relay,
+bit 1 location, bit 2 computation. Only offer actually implemented and
+authorized services; the current fixture offers none. The network flags
+are bit 0 default network present, bit 1 Internet-capable, bit 2 validated,
+bit 3 cellular, bit 4 Wi-Fi, bit 5 metered. Validated requires Internet and
+present; all other flags require present. Unknown bits and malformed
+lengths are rejected. An error reply instead contains exactly one result
+byte: 1 denied, 2 unavailable, 3 unsupported, 4 error.
+
+Example: the phone has validated metered mobile data but no relay:
+
+```
+01 11 01 01 02 00 04 00 00 00 00 2f
+```
+
+After a successful correlated reply, the phone may send coalesced
+network-change updates with ID zero and the same service mask or a subset.
+An update cannot grant a new service; a new explicit query is required.
+Example: all network flags cleared after a default-network loss:
+
+```
+01 12 01 01 00 00 04 00 00 00 00 00
+```
+
+The watch waits at most 10 seconds for a response, ignores late/duplicate
+answers, and does not retry the same request after it was queued. A new
+generation requires a fresh query. Status expires after 120 seconds; when
+needed, the watch can issue another query rather than polling continuously.
+
+Android helper `android-test/SmartLinkGatewayStatus.java` reads Android's
+default network capability metadata using `ACCESS_NETWORK_STATE`. It
+does not read SSID, addresses or location, open sockets, fetch URLs, create
+a VPN or start a background service. Its output is an application payload,
+not a GATT or CoC transport record. The caller must own the secure session,
+record IDs, subscriptions and coalesced Android NetworkCallback lifecycle.
+Validated network status is Android's last connectivity assessment, not
+proof of reachability to a particular destination.
+
+For hardware testing, echo the optional feature only with a client that
+will answer the status query. Try phone cellular/Wi-Fi/offline transitions,
+permission denial, old/duplicate/malformed responses, reconnect and stale
+status. The watch should show the correct phone state and never indicate
+a usable phone relay until the actual transport is implemented.
