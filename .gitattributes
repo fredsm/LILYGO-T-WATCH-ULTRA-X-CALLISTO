@@ -1,0 +1,3 @@
+# Match the LF endings in the ESP-SR source archive.
+lib/esp-sr/include/esp-sr/*.h text eol=lf
+lib/esp-sr/src/model_path.c text eol=lf

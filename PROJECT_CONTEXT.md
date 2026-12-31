@@ -1,12 +1,16 @@
 # TWatchUltra | Project handover
 
-Local check on dev at 8925f48. Check the current branch and working tree before resuming.
+Local check on dev at cef8bf7. Check the current branch and working tree before resuming.
 
 CALLISTO firmware runs on the ESP32-S3 T-Watch Ultra. Read AGENTS.md first. The UI task owns LVGL. Keep simulator and device behavior aligned. Maintain the shared SD owner, radio policy and bounded internal-memory use.
 
 ## Last verified repository state
 
 Earlier discussions span SD and power saving, maps and GPS, NFC and UI. The current dev branch focuses on the NimBLE connection manager. A single host owns controller startup and shutdown. Preserve ownership on timeout and retain settings on NVS errors.
+
+### ESP-SR checkout on 2026-12-31
+
+On dev at cef8bf7, the new uncommitted .gitattributes keeps the 26 ESP-SR headers and model_path.c at LF to match extraction. All 27 files matched the index byte for byte and Git reported lib/esp-sr clean. No firmware build ran. Recheck Git status after the next dependency refresh.
 
 ### Local checks on 2026-12-30
 
